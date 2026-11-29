@@ -41,6 +41,7 @@ new_request: pide otra/nueva reserva independiente. Usa SOLO lo que aporta en es
 continue: pide expresamente seguir con la solicitud actual.
 hypothetical: pregunta por un escenario distinto sin afirmar un cambio. No actualices la solicitud.
 information: pregunta por servicios, políticas, ubicación, características o estado. No conviertas una pregunta en preferencia ni en cambio de huéspedes.
+Una consulta de disponibilidad para una estadía concreta aporta sus datos explícitos: «Do you have a room for two adults from December 10 to December 12, 2026?» es details, language=en, adults=2 y las dos fechas. Interpretar esos datos no autoriza crear una reserva ni confirmar disponibilidad. Las preguntas generales sobre características siguen siendo information sin updates.
 unclear: una parte necesita aclaración. Conserva en updates los otros datos inequívocos del mensaje y pregunta SOLO por la duda, sin exigir repetirlos.
 clarification_field indica a qué responde esa pregunta: dates, guests (adultos), children (cantidad), ages, pets o preferences. Usa null si no preguntas por un dato concreto. Una pregunta sobre edad permite contestar simplemente «4» sin repetir la familia. No hagas dos preguntas de temas distintos en clarification.
 
@@ -95,7 +96,13 @@ export function shouldUnderstandBooking(message, state, bookingIntent = false) {
 // hypothetical questions and uncertainty under the same strict contract.
 export function isStayPlanningInquiry(message) {
   const text = normalize(message);
-  return /\b(?:busco|buscamos|necesito|necesitamos|quisiera|queremos|me gustaria|looking for|i need|we need|would like)\b.{0,45}\b(?:alojamiento|hospedaje|habitaciones?|estadia|accommodation|rooms?|a place to stay)\b/.test(text);
+  if (/\b(?:busco|buscamos|necesito|necesitamos|quisiera|queremos|me gustaria|looking for|i need|we need|would like)\b.{0,45}\b(?:alojamiento|hospedaje|habitaciones?|estadia|accommodation|rooms?|a place to stay)\b/.test(text)) return true;
+  // Availability questions can carry a concrete stay without saying "book".
+  // This only opens interpretation; the validated intent still controls updates.
+  const availability = /\b(?:do you have|is there|are there)\b.{0,45}\b(?:rooms?|accommodation)\b/.test(text) ||
+    /\b(?:is|are)\b.{0,35}\brooms?\b.{0,25}\bavailable\b/.test(text);
+  const stayDetails = /\b(?:adults?|children|kids|people|guests?|persons?|tomorrow|tonight|january|february|march|april|may|june|july|august|september|october|november|december)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\b/.test(text);
+  return availability && stayDetails;
 }
 
 export function bookingUnderstandingInput(message, state = {}, now = new Date()) {
@@ -122,6 +129,24 @@ function validDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(value + "T00:00:00Z");
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Recovery from a rejected/failed model extraction, using only an entire,
+// unambiguous availability question. No model values or inferred party data.
+// Anchoring excludes hypotheticals, declines and appended instructions.
+export function literalEnglishStayUnderstanding(message, state) {
+  const text = normalize(message);
+  const match = text.match(/^(?:do you have|is there|are there)\s+(?:(?:a|any)\s+)?(?:rooms?|accommodation)\s+for\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen)\s+adults?\s+from\s+([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(?:to|until)\s+([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\??$/);
+  if (!match) return null;
+  const words = ['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen'];
+  const adults = /^\d+$/.test(match[1]) ? Number(match[1]) : words.indexOf(match[1]) + 1;
+  const months = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+  const fromMonth = months.indexOf(match[2]) + 1, toMonth = months.indexOf(match[4]) + 1;
+  if (!fromMonth || !toMonth) return null;
+  const iso = (month, day) => `${match[6]}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+  return validateBookingUnderstanding({intent:'details',language:'en',clarification:null,
+    updates:[['adults',adults],['check_in',iso(fromMonth,match[3])],['check_out',iso(toMonth,match[5])]]
+      .map(([field,value])=>({field,value,evidence:message}))}, message, state);
 }
 
 export function validateBookingUnderstanding(raw, message, state = {}) {

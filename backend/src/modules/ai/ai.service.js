@@ -55,7 +55,7 @@ import { isReservationIntent } from "./ai.booking-flow.js";
 
 import { getReservationRoomCategoriesService, withAvailableReservationRooms } from "../rooms/roomOccupancyRates.service.js";
 import { selectOccupancyQuote, formatOccupancyQuote, processingQuoteReply, isPriceVariationInquiry, priceVariationReply } from "./ai.occupancy-pricing.js";
-import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry } from "./ai.booking-understanding.js";
+import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry, literalEnglishStayUnderstanding } from "./ai.booking-understanding.js";
 
 import { hasRoomPreferences, normalizeRoomPreferences, roomPreferenceMatch, roomPreferenceLabel } from "../rooms/roomPreferences.js";
 
@@ -835,7 +835,7 @@ async function createFirstResponse(
   const sourceHistory = history.length ? history : recoveryHistory;
   const request = {
     model: env.openai.model,
-    instructions: buildHotelAssistantPrompt(),
+    instructions: buildHotelAssistantPrompt({ language: serviceLanguage }),
     // previous_response_id ya contiene la conversación remota. No añadir
     // otra vez el historial de Meta a la misma solicitud.
     input: responseInput(reusePrevious ? [] : sourceHistory, message, historyOptions),
@@ -1109,9 +1109,13 @@ async function generateAiReplyInternal({
         }
         if (continuingCompositeRequest && understanding?.intent === 'new_request') understanding = { ...understanding, intent: 'details' };
         if (!understanding) {
+          understanding = literalEnglishStayUnderstanding(message, interpretationState);
+        }
+        if (!understanding) {
           try {
             const rejected = JSON.parse(interpreted.output_text);
-            if (rejected?.intent && Array.isArray(rejected.updates)) understanding = { intent: "unclear", fields: {}, clarification: "¿Puedes confirmar qué datos deseas cambiar y cuáles se mantienen?" };
+            if (rejected?.intent && Array.isArray(rejected.updates)) understanding = { intent: "unclear", fields: {}, language: serviceLanguage,
+              clarification: serviceLanguage === 'en' ? "Could you confirm which details you want to change and which stay the same?" : "¿Puedes confirmar qué datos deseas cambiar y cuáles se mantienen?" };
           } catch { /* A non-structured provider reply uses the existing fallback. */ }
         }
         if (understanding && ["details", "correction"].includes(understanding.intent) && !Object.keys(understanding.fields).length && !understanding.clarification && !understanding.proposal && !understanding.language) understanding = null;
@@ -1119,6 +1123,7 @@ async function generateAiReplyInternal({
         // A refusal, schema error or timeout keeps the existing validated flow.
         console.warn("No se pudo interpretar la solicitud de reserva:", diagnosticCode(error));
       }
+      if (!understanding) understanding = literalEnglishStayUnderstanding(message, interpretationState);
       if (!understanding && interpretationState && /[¿?]/.test(message)) {
         understanding = { intent: "unclear", fields: {}, clarification: "¿Quieres confirmar un cambio en tu solicitud o solo consultar otra opción?" };
       }
@@ -1322,7 +1327,7 @@ async function generateAiReplyInternal({
 
     response = await trackedResponse(openai, {
       model: env.openai.model,
-      instructions: buildHotelAssistantPrompt(),
+      instructions: buildHotelAssistantPrompt({ language: serviceLanguage }),
       previous_response_id: response.id,
       input: toolOutputs,
       tools,
