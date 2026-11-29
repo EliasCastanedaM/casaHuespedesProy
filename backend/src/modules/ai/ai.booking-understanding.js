@@ -105,6 +105,13 @@ export function isStayPlanningInquiry(message) {
   return availability && stayDetails;
 }
 
+export function isInformationOnlyStayInquiry(message) {
+  const text = normalize(message);
+  const information = /\b(?:quiero|busco|necesito|solo)\b.{0,30}\binformacion\b|\b(?:just|only)\b.{0,20}\b(?:information|info)\b/.test(text);
+  const notBooking = /\bno quiero reservar\b|\b(?:not ready to book|not booking|don't want to book|do not want to book)\b/.test(text);
+  return information && notBooking;
+}
+
 export function bookingUnderstandingInput(message, state = {}, now = new Date()) {
   const selected = { state: state.state, awaiting: state.awaiting, language: state.language, dates_need_confirmation: state.dates_need_confirmation };
   if (Array.isArray(state.pending_child_ages)) selected.pending_child_ages = [...state.pending_child_ages];
