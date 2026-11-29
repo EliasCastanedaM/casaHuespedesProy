@@ -55,7 +55,7 @@ import { isReservationIntent } from "./ai.booking-flow.js";
 
 import { getReservationRoomCategoriesService, withAvailableReservationRooms } from "../rooms/roomOccupancyRates.service.js";
 import { selectOccupancyQuote, formatOccupancyQuote, processingQuoteReply, isPriceVariationInquiry, priceVariationReply } from "./ai.occupancy-pricing.js";
-import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry, literalEnglishStayUnderstanding } from "./ai.booking-understanding.js";
+import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry, literalEnglishStayUnderstanding, isInformationOnlyStayInquiry } from "./ai.booking-understanding.js";
 
 import { hasRoomPreferences, normalizeRoomPreferences, roomPreferenceMatch, roomPreferenceLabel } from "../rooms/roomPreferences.js";
 
@@ -1128,6 +1128,9 @@ async function generateAiReplyInternal({
         understanding = { intent: "unclear", fields: {}, clarification: "¿Quieres confirmar un cambio en tu solicitud o solo consultar otra opción?" };
       }
     }
+    // Explicitly requesting information without booking cannot let an otherwise
+    // valid model extraction start or modify a reservation draft.
+    if (isInformationOnlyStayInquiry(message)) understanding = {intent:'information',fields:{},language:serviceLanguage};
     let progress = handleGlobalReservationTurn({
       message,
       context: current,

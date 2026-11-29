@@ -22,6 +22,33 @@ const categories = [{
   price_per_night: 120, total_quantity: 3,
 }];
 
+for (const channel of ['whatsapp','instagram','facebook']) test(channel + ': solo información sin reservar no inicia ni modifica un borrador aunque el modelo extraiga datos', async t => {
+  const db = fakeDatabase(t);
+  const previousKey = env.openai.apiKey;env.openai.apiKey='test-key-no-network';
+  t.after(()=>{env.openai.apiKey=previousKey;});
+  const message='Quiero información sobre habitaciones para 2 adultos del 10 al 12 de diciembre de 2026; todavía no quiero reservar.';
+  let interpreted = 0;
+  t.mock.method(OpenAI.Responses.prototype,'create',async request=>{
+    if (request.text?.format?.name === 'hotel_booking_understanding') {
+      interpreted++;
+      return {output_text:JSON.stringify({intent:'details',language:'es',clarification:null,
+        updates:[['adults',2],['check_in','2026-12-10'],['check_out','2026-12-12']].map(([field,value])=>({field,value,evidence:message}))})};
+    }
+    if (request.instructions === HOTEL_SCOPE_CLASSIFIER_PROMPT) return {output_text:'HOTEL'};
+    return {id:'info-only-reply',output:[],output_text:'Puedes consultar las características de nuestras habitaciones.'};
+  });
+  for (const existing of [false,true]) {
+    const id='info-only-'+channel+'-'+existing,key=channel+':'+id;
+    const original={whatsapp_mvp:{state:'collecting',adults:4,children:1,child_ages:[8],check_in:'2026-12-20',check_out:'2026-12-22'}};
+    if (existing) db.contexts.set(key,structuredClone(original));
+    const result=await generateAiReply({channel,externalUserId:id,message});
+    assert.match(result.reply,/características/);
+    assert.notEqual(result.mode,'global_reservation_collecting');
+    assert.deepEqual(db.contexts.get(key),existing?original:undefined);
+  }
+  assert.equal(interpreted,2);
+});
+
 test("las tarifas dan la misma indicación de validación humana en cada plataforma", () => {
   const expected = formatCategoryPricesReply(categories, "Precios");
   assert.match(expected, /una persona de nuestro equipo confirmará disponibilidad/);
