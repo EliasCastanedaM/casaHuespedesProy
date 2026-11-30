@@ -54,7 +54,8 @@ import { HUMAN_ATTENTION_PHONE, isSpecificInquiryRequest, SPECIFIC_INQUIRY_REPLY
 import { isReservationIntent } from "./ai.booking-flow.js";
 
 import { getReservationRoomCategoriesService, withAvailableReservationRooms } from "../rooms/roomOccupancyRates.service.js";
-import { selectOccupancyQuote, formatOccupancyQuote, processingQuoteReply, isPriceVariationInquiry, priceVariationReply } from "./ai.occupancy-pricing.js";
+import { selectOccupancyQuote, quoteForCategory, formatOccupancyQuote, processingQuoteReply, isPriceVariationInquiry, priceVariationReply } from "./ai.occupancy-pricing.js";
+import { handleQuoteDialogue, requestCategoryAlternative } from './ai.quote-dialogue.js';
 import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry, literalEnglishStayUnderstanding, isInformationOnlyStayInquiry } from "./ai.booking-understanding.js";
 
 import { hasRoomPreferences, normalizeRoomPreferences, roomPreferenceMatch, roomPreferenceLabel } from "../rooms/roomPreferences.js";
@@ -390,7 +391,7 @@ function globalBookingFailureReply(language) {
   return messages[language] || messages.es;
 }
 
-async function executeGlobalReservationAction({ progress, channel, externalUserId, categories = [], onProcessing }) {
+async function executeGlobalReservationAction({ progress, channel, externalUserId, categories = [], onProcessing, now = new Date() }) {
   if (currentQa() && !['calculate_quote','accept_quote','request_staff_review'].includes(progress.action)) {
     blockQaAction(progress.action);
     return { reply: 'Operación transaccional bloqueada en la prueba privada. 😊', responseId: null,
@@ -423,7 +424,7 @@ async function executeGlobalReservationAction({ progress, channel, externalUserI
         : (english ? `You prefer ${description}. Our team will confirm availability and the total for that option. 😊` : `Prefieres ${description}. Nuestro equipo confirmará la disponibilidad y el importe de esa opción. 😊`) + "\n\n" + reservationOfferQuestion(state.language, true);
       return { reply, responseId: null, deterministic: true, mode: enoughCapacity ? "reservation_offer" : "global_reservation_clarification" };
     }
-    if (onProcessing) await onProcessing(processingQuoteReply(state.language));
+    if (onProcessing && progress.action !== 'accept_quote') await onProcessing(processingQuoteReply(state.language));
     const accepting = progress.action === "accept_quote";
     const effective = accepting && state.pricing_quote?.room_preferences
       ? { ...state, room_preferences: state.pricing_quote.room_preferences,
@@ -436,12 +437,25 @@ async function executeGlobalReservationAction({ progress, channel, externalUserI
       inventoryVerified = false;
       availableCategories=categories.map(c=>({...c,available_rooms:[]}));
     }
-    const selection = selectOccupancyQuote(availableCategories, effective, {
+    const comparison = progress.comparisonCategory && availableCategories.find(c=>c.slug===progress.comparisonCategory);
+    const comparisonQuote = comparison && quoteForCategory(comparison,effective);
+    const selectionState = comparisonQuote ? {...effective,pricing_quote:comparisonQuote} : effective;
+    const selection = selectOccupancyQuote(availableCategories, selectionState, {
       cheaper: progress.cheaper, explicitCategory: progress.explicitCategory || progress.action === "accept_quote",
     });
     const quote = selection.quote;
+    if(comparisonQuote && selection.alternatives) selection.alternatives=selection.alternatives.filter(q=>q.total_nightly_amount<comparisonQuote.total_nightly_amount);
+    const requestedCategory = progress.requestedCategory || (progress.explicitCategory || accepting ? state.category_slug : null);
+    if (requestedCategory && (!quote || quote.category_slug !== requestedCategory)) {
+      const category = categories.find(c=>c.slug===requestedCategory);
+      const answer = requestCategoryAlternative(progress.context,state,
+        {category_slug:requestedCategory,category_name:category?.name || state.pricing_quote?.category_name || requestedCategory},now);
+      await saveBookingContext(channel,externalUserId,answer.context);
+      return {reply:answer.reply,responseId:null,deterministic:true,mode:answer.mode};
+    }
     if (!quote) {
       const next={...state,state:"quoted",reservation_offer:{version:1,requires_quote:false},category_selection_pending:false};
+      delete next.pending_quote_choice;
       delete next.pricing_quote;delete next.guest_reservation_consent;
       await saveBookingContext(channel,externalUserId,{...progress.context,whatsapp_mvp:next});
       const reason=selection.reason==="no_availability" && inventoryVerified
@@ -473,10 +487,12 @@ async function executeGlobalReservationAction({ progress, channel, externalUserI
       guest_reservation_consent: accepted ? {confirmed:true,source:"explicit_offer_reply"} : undefined,
     };
     delete next.awaiting;
+    delete next.pending_quote_choice;
     await saveBookingContext(channel, externalUserId, { ...progress.context, whatsapp_mvp: next });
     return {
       reply: accepted ? reservationInterestReply(state.language)
-        : formatOccupancyQuote(quote,state.language,{noLowerPrice:selection.reason==="no_lower_price",alternatives:selection.alternatives,requireChoice:needsCategoryChoice,includeRoomInvitation:!state.room_invitation_sent}),
+        : (progress.alternativesFor && quote.category_slug!==progress.alternativeCategory ? (state.language==='en' ? `Here is an alternative to ${progress.alternativesFor}.\n\n` : `Esta es una alternativa a ${progress.alternativesFor}.\n\n`) : '') +
+          formatOccupancyQuote(quote,state.language,{noLowerPrice:selection.reason==="no_lower_price",alternatives:selection.alternatives,requireChoice:needsCategoryChoice,includeRoomInvitation:!state.room_invitation_sent}),
       responseId:null,deterministic:true,mode:accepted ? "reservation_interest_confirmed" : "occupancy_quote",
     };
   }
@@ -1073,7 +1089,7 @@ async function generateAiReplyInternal({
   // correo y elección de pago) se procesan antes del clasificador de alcance.
   // Así un "no", un número o un correo no se confunden con una consulta ajena.
   if (!locationInquiry && !policyType && !paymentInfoType && !serviceInquiry) {
-    const current = await loadBookingContext(channel, externalUserId);
+    let current = await loadBookingContext(channel, externalUserId);
     let categories = [];
     if (current?.whatsapp_mvp || interpretedBookingRequest || isReservationIntent(message) || isStayPlanningInquiry(message) || isRoomRecommendationInquiry(message) || pricingIntent) {
       try {
@@ -1082,9 +1098,17 @@ async function generateAiReplyInternal({
         console.warn("No se pudieron cargar categorías para recomendar habitación:", diagnosticCode(error));
       }
     }
+    const dialogueHistory = current.whatsapp_mvp?.pending_quote_choice && !history.length
+      ? await loadStoredHistory(channel,externalUserId,message,{recentOnly:true}) : history;
+    const quoteDialogue = handleQuoteDialogue({message,context:current,categories,history:dialogueHistory,now});
+    if (!quoteDialogue && current.whatsapp_mvp?.pending_quote_choice) {
+      current={...current,whatsapp_mvp:{...current.whatsapp_mvp}};
+      delete current.whatsapp_mvp.pending_quote_choice;
+      await saveBookingContext(channel,externalUserId,current);
+    }
     let understanding = null;
     const interpretationState = reservationContextForMessage(message, current).whatsapp_mvp;
-    if (env.openai.apiKey && shouldUnderstandBooking(message, interpretationState, interpretedBookingRequest || isReservationIntent(message) || pricingIntent)) {
+    if (!quoteDialogue && env.openai.apiKey && shouldUnderstandBooking(message, interpretationState, interpretedBookingRequest || isReservationIntent(message) || pricingIntent)) {
       try {
         const interpreted = await trackedResponse(getClient(), {
           model: env.openai.model,
@@ -1140,6 +1164,7 @@ async function generateAiReplyInternal({
       pricingIntent,
       now,
       understanding,
+      quoteDialogue,
     });
     if(progress.mode==="global_reservation_handoff_update" &&
        current?.whatsapp_mvp?.guest_reservation_consent?.confirmed &&
@@ -1168,6 +1193,7 @@ async function generateAiReplyInternal({
         externalUserId,
         categories,
         onProcessing,
+        now,
       });
       if (actionResult) return actionResult;
     }

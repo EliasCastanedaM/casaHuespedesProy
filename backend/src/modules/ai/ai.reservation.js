@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { appendRoomInvitation } from "./ai.room-invitation.js";
 import { applyBookingUnderstanding } from "./ai.booking-understanding.js";
 import { chosenQuotedOption } from "./ai.quote-choice.js";
+import { handleQuoteDialogue } from './ai.quote-dialogue.js';
 import { hasOccupancyRates, acceptsQuote, isCheaperRequest } from "./ai.occupancy-pricing.js";
 
 // Flujo global progresivo de atención y reservas. La disponibilidad y el importe requieren aprobación humana;
@@ -883,6 +884,8 @@ export function prepareGlobalReservation({ context = {}, category, totalAmount, 
 }
 
 export function handleGlobalReservationTurn(input) {
+  const dialogue=input.quoteDialogue || handleQuoteDialogue(input);
+  if(dialogue) return validateProgressDates(dialogue,input,dialogue.context?.whatsapp_mvp?.language || 'es');
   let understood = input.understanding;
   const prior = input.context?.whatsapp_mvp;
   // Interpret an age answer in the step that asked for ages. Possible values
@@ -1033,7 +1036,10 @@ export function handleGlobalReservationTurn(input) {
   }
   // Keep collecting questions short and conversational. Room links belong in
   // the actual offer/quote, not after every date, age or pet clarification.
-  const result = handleReservationTurn(input);
+  return validateProgressDates(handleReservationTurn(input),input,language);
+}
+
+function validateProgressDates(result,input,language) {
   const draft = result.context?.whatsapp_mvp;
   // Existing recorded bookings remain queryable. New offers and actions must
   // never proceed with a past arrival or an invalid/overlong stay.
