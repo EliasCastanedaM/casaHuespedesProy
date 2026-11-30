@@ -320,16 +320,26 @@ test("calle, interior y ventana se conservan al cambiar el grupo y al repetir da
   assert.equal(state.room_preferences.near_window,true);
 });
 
-test("si se ocupa la vista entre cotizar y aceptar, se ofrece la alternativa sin confirmar la anterior",async(t)=>{
+test("si se ocupa la categoría con la vista pedida, pide permiso antes de ofrecer otra y espera una nueva aceptación",async(t)=>{
   const rooms=structuredClone(viewRooms);
   const contexts=mockDatabase(t,{rooms});
   const input={channel:"instagram",externalUserId:"view-race"};
   await generateAiReply({...input,message:"Quiero reservar del 20/11/2026 al 22/11/2026 para 2 adultos sin niños ni mascotas con vista al mar"});
   rooms.find(r=>r.id===505).availability_status="blocked";
   const changed=await generateAiReply({...input,message:"Sí quiero"});
-  assert.equal(changed.mode,"occupancy_quote");
-  assert.match(changed.reply,/no figura disponible.*vista interior/);
-  assert.equal(contexts.get("instagram:view-race").whatsapp_mvp.state,"quoted");
+  assert.equal(changed.mode,"quote_choice_clarification");
+  assert.match(changed.reply,/No puedo confirmar.*otra categoría/);
+  assert.doesNotMatch(changed.reply,/S\//);
+  let state=contexts.get("instagram:view-race").whatsapp_mvp;
+  assert.equal(state.state,"quoted");
+  assert.equal(state.guest_reservation_consent,undefined);
+  const alternative=await generateAiReply({...input,message:"Sí"});
+  assert.equal(alternative.mode,"occupancy_quote");
+  assert.match(alternative.reply,/alternativa[\s\S]*vista interior/);
+  state=contexts.get("instagram:view-race").whatsapp_mvp;
+  assert.equal(state.state,"quoted");
+  assert.equal(state.guest_reservation_consent,undefined);
+  assert.equal((await generateAiReply({...input,message:"Sí quiero"})).mode,"reservation_interest_confirmed");
 });
 
 test("inventario bloqueado no genera una cotización ni asegura disponibilidad",async(t)=>{

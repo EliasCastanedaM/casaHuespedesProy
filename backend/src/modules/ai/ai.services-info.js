@@ -96,6 +96,7 @@ export function classifyServiceInquiry(message, services = []) {
     !/\b(?:habitaciones?|categorias?|camas?|matrimonial|doble|triple|familiar|reservas?|disponibilidad|tarifas?|precios?|promociones?|descuentos?|barato|economico|algo|opciones?|pago|human[oa]|persona|alguien|nadie|atiende|atienden|rooms?|beds?|booking)\b/.test(text);
   const missingAmenity=UNKNOWN_AMENITY.exec(text)?.[0];
   const unmatchedPart=text.split(/\s+(?:y|and)\s+/).slice(1).some(part=>
+    !/^(?:(?:el|la|un|una|the) )?(?:habitacion )?(?:familiar(?:es)?(?:\s*[12])?|triple|doble|matrimonial(?: ejecutiva| estandar)?|family room|double room|triple room)[? .]*$/.test(part) &&
     !/^(?:cuanto|como|que|a que|con que|cual|how|what|which)\b/.test(part) &&
     !groups.some(([pattern])=>pattern.test(part)) &&
     !services.some(s=>part.includes(normalized(s.name))) &&

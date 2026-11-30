@@ -1,3 +1,20 @@
+const normalized = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+
+export function referencedQuotedOption(message, options = []) {
+  const text=normalized(message),families=options.filter(q=>/^familiar(?:-|$)/.test(q.category_slug));
+  const matches=options.filter(q=>{
+    const slug=q.category_slug;
+    if(slug==='familiar')return /\bfamiliar\s*(?:1|uno)\b/.test(text) || families.length===1 && /\bfamiliar\b/.test(text) && !/\bfamiliar\s*(?:2|dos)\b/.test(text);
+    if(slug==='familiar-2')return /\bfamiliar\s*(?:2|dos)\b/.test(text) || families.length===1 && /\bfamiliar\b/.test(text) && !/\bfamiliar\s*(?:1|uno)\b/.test(text);
+    if(slug==='matrimonial')return /\bmatrimonial(?: estandar)?\b/.test(text) && !/\bmatrimonial ejecutiva\b/.test(text);
+    if(slug==='matrimonial-ejecutiva')return /\bmatrimonial ejecutiva\b/.test(text);
+    if(slug==='doble')return /\b(?:doble|double)\b/.test(text);
+    if(slug==='triple')return /\btriple\b/.test(text);
+    return q.category_name && text===normalized(q.category_name);
+  });
+  return matches.length===1?matches[0]:null;
+}
+
 // Only a choice referring to the displayed options may select a category.
 export function chosenQuotedOption(message, options = []) {
   if (!Array.isArray(options) || !options.length) return null;
