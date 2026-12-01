@@ -116,6 +116,7 @@ test("los tres canales envían la misma instrucción y herramientas en generaci�
   t.after(() => { env.openai.apiKey = previousKey; });
   const requests = [];
   t.mock.method(OpenAI.Responses.prototype, "create", async (request) => {
+    if(request.instructions===HOTEL_SCOPE_CLASSIFIER_PROMPT)return {output:[],output_text:'HOTEL'};
     requests.push(request);
     if (requests.length % 2 === 1) return {
       id: "test-tool-" + requests.length,
@@ -124,7 +125,7 @@ test("los tres canales envían la misma instrucción y herramientas en generaci�
     return { id: "test-reply-" + requests.length, output: [], output_text: "Con gusto te ayudo con el hospedaje." };
   });
   for (const channel of channels) {
-    const result = await generateAiReply({ channel, externalUserId: "global-model", message: "Gracias" });
+    const result = await generateAiReply({ channel, externalUserId: "global-model", message: "¿Qué me puedes contar del hospedaje?" });
     assert.match(result.reply, /hospedaje/);
   }
   assert.equal(requests.length, 6);

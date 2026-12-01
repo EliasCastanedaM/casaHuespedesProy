@@ -90,8 +90,8 @@ for(const channel of ['instagram','whatsapp','facebook']) test(channel+': secuen
   assert.match(first.reply,/Familiar 1.*210\.00/);
   const before=structuredClone(db.state());
   const comparison=await db.send(COMPARISON);
-  assert.match(comparison.reply,/Triple - 3 Camas[\s\S]*Familiar 1[\s\S]*Familiar 2/);
-  assert.doesNotMatch(comparison.reply,/servicios|no contamos|\/servicios/i);
+  assert.match(comparison.reply,/Triple - 3 Camas[\s\S]*Familiar 1/);
+  assert.doesNotMatch(comparison.reply,/Familiar 2|capacidad|servicios|no contamos|\/servicios/i);
   assert.deepEqual(db.state(),before);
   const budget=await db.send(OBJECTION);
   assert.match(budget.reply,/alternativa más económica a Familiar 1/);
@@ -112,6 +112,29 @@ for(const channel of ['instagram','whatsapp','facebook']) test(channel+': secuen
   assert.equal(db.notices.length,notices,'do not repeat the processing notice on acceptance');
   assert(db.inventoryReads()>reads,'acceptance still rechecks availability');
   assert.equal(db.providerCalls(),1,'only comparison planning calls the provider');
+});
+
+for(const channel of ['instagram','whatsapp','facebook']) test(channel+': comparación breve y cierre real no insisten ni vuelven a cotizar',async t=>{
+  const db=setup(t,channel);
+  await db.sendViaMeta('No');await db.sendViaMeta(COMPARISON);
+  assert.match(db.deliveries.at(-1),/La diferencia está en las camas/);
+  assert.match(db.deliveries.at(-1),/Familiar 1: 5 camas: 2 de 2 plazas y 3 de 1½ plazas/);
+  assert.doesNotMatch(db.deliveries.at(-1),/Familiar 2|capacidad|servicios/);
+  await db.sendViaMeta(OBJECTION);await db.sendViaMeta('Si por favor');
+  assert.match(db.deliveries.at(-1),/alternativa a Familiar 1[\s\S]*Doble/);
+  const reads=db.inventoryReads(),calls=db.providerCalls();
+  for(const text of ['Gracias lo pensaré','No está bien por ahora','Nada estoy bien']) {
+    const before=db.deliveries.length;
+    await db.sendViaMeta(text);
+    assert.equal(db.deliveries.length,before+1);
+    assert.doesNotMatch(db.deliveries.at(-1),/\?|cambiar|S\/|reservar esta/i);
+    assert.equal(db.state().state,'browsing');
+    assert.equal(db.state().reservation_offer,undefined);
+    assert.equal(db.state().guest_reservation_consent,undefined);
+  }
+  assert.equal(db.inventoryReads(),reads);
+  assert.equal(db.providerCalls(),calls,'pausing does not ask the model to invent a correction');
+  assert.equal(db.notices.length,1);
 });
 
 for(const channel of ['instagram','whatsapp','facebook']) test(channel+': Meta entrega una sola respuesta al elegir Familiar y al aceptar',async t=>{
