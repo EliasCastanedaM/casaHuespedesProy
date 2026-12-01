@@ -107,7 +107,9 @@ export function validateRequestPlan(raw, message, previous = '') {
       r.evidence.trim().length > 2 && r.evidence.length <= 2400 &&
       (r.source === 'current' ? message : previous && isRequestRecovery(message) ? previous : '').includes(r.evidence) &&
       !(r.topic === 'booking' && isRoomComparison(r.evidence)) &&
-      !(r.topic === 'services' && isRoomComparison(r.evidence) && !isHotelServicesInquiry(r.evidence)));
+      !(r.topic === 'services' &&
+        (isRoomComparison(r.evidence) || isRoomComparison(message) && ROOM.test(clean(r.evidence))) &&
+        !isHotelServicesInquiry(r.evidence+'?')));
     return dedupe(requests);
   } catch { return null; }
 }

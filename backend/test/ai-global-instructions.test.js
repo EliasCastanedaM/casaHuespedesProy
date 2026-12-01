@@ -102,7 +102,7 @@ function fakeDatabase(t) {
       return { rows: [] };
     }
     if (sql.includes("SELECT last_response_id")) return { rows: [{ last_response_id: "old_channel_response" }] };
-    if (sql.includes("SELECT author, content FROM meta_messages")) return { rows: [] };
+    if (sql.includes("SELECT author, content, created_at FROM meta_messages")) return { rows: [] };
     if (sql.includes("INSERT INTO ai_conversations") || sql.includes("ai_usage_events")) return { rows: [] };
     throw new Error("Consulta inesperada: " + sql);
   });
@@ -269,7 +269,7 @@ test("la opción numérica recupera el menú guardado cuando no hay historial en
   const requests = [];
   t.mock.method(pool, "query", async (sql, params) => {
     requests.push({ sql, params });
-    assert.match(sql, /SELECT author, content FROM meta_messages/);
+    assert.match(sql, /SELECT author, content, created_at FROM meta_messages/);
     return { rows: [{ author: "assistant", content: globalAssistantWelcome() }] };
   });
   const result = await generateAiReply({ channel: "whatsapp", externalUserId: "stored-location-menu", message: "3" });

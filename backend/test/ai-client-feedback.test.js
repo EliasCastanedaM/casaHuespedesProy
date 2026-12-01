@@ -5,6 +5,7 @@ import OpenAI from 'openai';
 import { pool } from '../src/config/db.js';
 import { env } from '../src/config/env.js';
 import { generateAiReply } from '../src/modules/ai/ai.service.js';
+import { processMetaMessage } from '../src/modules/meta/meta.service.js';
 import { handleGlobalReservationTurn } from '../src/modules/ai/ai.reservation.js';
 import { handleQuoteDialogue } from '../src/modules/ai/ai.quote-dialogue.js';
 import { referencedQuotedOption } from '../src/modules/ai/ai.quote-choice.js';
@@ -25,7 +26,7 @@ const initial={whatsapp_mvp:{state:'collecting',awaiting:'pets',language:'es',
   check_in:'2027-01-19',check_out:'2027-01-20',adults:2,children:2,child_ages:[8,3],total_guests:4}};
 
 function setup(t,channel='instagram') {
-  const categories=structuredClone(fixture),contexts=new Map(),blocked=new Set(),notices=[];
+  const categories=structuredClone(fixture),contexts=new Map(),blocked=new Set(),notices=[],storedHistory=[],deliveries=[];
   let inventoryReads=0,providerCalls=0;
   const key=env.openai.apiKey;env.openai.apiKey='synthetic-no-network';t.after(()=>{env.openai.apiKey=key;});
   t.mock.method(pool,'connect',async()=>{throw Error('No booking transaction authorized by this regression');});
@@ -36,7 +37,7 @@ function setup(t,channel='instagram') {
     if(sql.includes('WITH requested_range')) {inventoryReads++;return {rows:categories.map((c,i)=>({id:i+1,category_slug:c.slug,room_number:String(200+i),view_type:'Vista interior',amenities:[],availability_status:blocked.has(c.slug)?'blocked':'available'}))};}
     if(sql.includes('SELECT booking_context'))return {rows:[{booking_context:structuredClone(contexts.get(values[1])||initial),booking_context_expires_at:new Date(Date.now()+86400000)}]};
     if(sql.includes('INSERT INTO ai_conversations')&&sql.includes('booking_context')){contexts.set(values[1],JSON.parse(values[2]));return {rows:[]};}
-    if(sql.includes('SELECT author, content'))return {rows:[]};
+    if(sql.includes('SELECT author, content'))return {rows:storedHistory.filter(m=>m.author!=='system').slice(-20).toReversed()};
     throw Error('Unexpected regression SQL: '+sql.slice(0,80));
   });
   t.mock.method(OpenAI.Responses.prototype,'create',async request=>{
@@ -48,15 +49,36 @@ function setup(t,channel='instagram') {
     ]})};
   });
   const id='client-feedback-'+channel;
-  return {categories,contexts,blocked,notices,state:()=>contexts.get(id)?.whatsapp_mvp,
+  const remember=(author,content)=>storedHistory.push({author,content,created_at:NOW.toISOString()});
+  return {categories,contexts,blocked,notices,deliveries,storedHistory,id,state:()=>contexts.get(id)?.whatsapp_mvp,
     inventoryReads:()=>inventoryReads,providerCalls:()=>providerCalls,
-    send:(message,history=[])=>generateAiReply({channel,externalUserId:id,message,history,now:NOW},{onProcessing:async text=>notices.push(text)})};
+    send:async(message,history=[])=>{
+      remember('client',message);
+      const result=await generateAiReply({channel,externalUserId:id,message,history,now:NOW},{onProcessing:async text=>notices.push(text)});
+      remember('assistant',result.reply);return result;
+    },
+    sendViaMeta:async text=>{
+      remember('client',text);
+      return processMetaMessage({channel,externalUserId:id,messageId:'synthetic-'+storedHistory.length,messageType:'text',text},{
+        claim:async()=>({id:storedHistory.length}),release:async(_message,error)=>{throw error;},complete:async()=>{},
+        getHandoff:async()=>false,loadHistory:async()=>[],
+        generateReply:(input,options)=>generateAiReply({...input,now:NOW},options),
+        sendReply:async(_message,content)=>{deliveries.push(content);return {messages:[{id:'synthetic-out-'+deliveries.length}]};},
+        recordOutgoing:async(_message,content,author,_sent,error,_db,outgoing)=>{
+          if(error)throw error;remember(author,content);if(author==='system')notices.push(content);
+          return {...outgoing,status:'sent'};
+        },sleep:async()=>{},
+      });
+    }};
 }
 
 test('comparar triple y familiar no crea una petición de servicios, tampoco por un plan incorrecto del modelo',()=>{
   assert.equal(classifyServiceInquiry(COMPARISON).kind,'none');
   assert.deepEqual(fallbackRequests(COMPARISON).map(r=>r.topic),['rooms']);
   assert.deepEqual(validateRequestPlan({in_scope:true,requests:[{topic:'services',evidence:COMPARISON,source:'current'}]},COMPARISON),[]);
+  assert.deepEqual(validateRequestPlan({in_scope:true,requests:[{topic:'services',evidence:'la familiar',source:'current'}]},COMPARISON),[]);
+  const mixed=COMPARISON+' ¿Tienen sauna?';
+  assert.equal(validateRequestPlan({in_scope:true,requests:[{topic:'services',evidence:'sauna',source:'current'}]},mixed).length,1);
   assert.equal(classifyServiceInquiry('¿Tienen WiFi y masajes?').unknown,true);
   assert.equal(classifyServiceInquiry('¿Cuál es la diferencia entre triple y familiar? ¿Tienen sauna?').kind,'specific');
 });
@@ -90,6 +112,90 @@ for(const channel of ['instagram','whatsapp','facebook']) test(channel+': secuen
   assert.equal(db.notices.length,notices,'do not repeat the processing notice on acceptance');
   assert(db.inventoryReads()>reads,'acceptance still rechecks availability');
   assert.equal(db.providerCalls(),1,'only comparison planning calls the provider');
+});
+
+for(const channel of ['instagram','whatsapp','facebook']) test(channel+': Meta entrega una sola respuesta al elegir Familiar y al aceptar',async t=>{
+  const db=setup(t,channel);
+  await db.sendViaMeta('No');
+  assert.equal(db.notices.length,1);
+  const initialDeliveries=channel==='instagram'?3:2; // Instagram adds the native room-link button.
+  assert.equal(db.deliveries.length,initialDeliveries,'only the first quote sends a processing notice');
+  const reads=db.inventoryReads();
+  await db.sendViaMeta('Familiar');
+  assert.equal(db.deliveries.length,initialDeliveries+1,'selection must not send another processing notice');
+  assert.match(db.deliveries.at(-1),/^Familiar 1.*210\.00/);
+  assert(db.inventoryReads()>reads,'selection still rechecks inventory');
+  assert.equal(db.state().guest_reservation_consent,undefined);
+  await db.sendViaMeta('Si quiero');
+  assert.equal(db.deliveries.length,initialDeliveries+2);
+  assert.equal(db.notices.length,1);
+  assert.equal(db.state().category_slug,'familiar');
+  assert.equal(db.state().state,'handoff');
+  assert.equal(db.providerCalls(),0,'an unambiguous category does not need the model');
+});
+
+for(const channel of ['instagram','whatsapp','facebook']) test(channel+': comparación, objeción y confirmación conservan el historial en la entrega Meta',async t=>{
+  const db=setup(t,channel);await db.sendViaMeta('No');await db.sendViaMeta(COMPARISON);
+  assert.doesNotMatch(db.deliveries.at(-1),/servicios|no contamos/i);
+  await db.sendViaMeta(OBJECTION+'?');
+  assert.match(db.deliveries.at(-1),/alternativa más económica a Familiar 1/);
+  await db.sendViaMeta('No');await db.sendViaMeta('Si');
+  assert.match(db.deliveries.at(-1),/^Familiar 1.*210\.00/);
+  assert.equal(db.state().guest_reservation_consent,undefined);
+  await db.sendViaMeta('Si quiero');
+  assert.equal(db.state().state,'handoff');
+  assert.equal(db.state().category_slug,'familiar');
+  assert.equal(db.notices.length,1);
+  assert.equal(db.deliveries.length,channel==='instagram'?8:7);
+});
+
+test('comparar nombres plurales y habitaciones no añade un servicio desconocido',()=>{
+  for(const text of ['¿Cuál es la diferencia entre la triple y las familiares?',
+    '¿Qué diferencia hay entre la doble y las habitaciones familiares?',
+    '¿Qué diferencia hay entre la triple y la habitación familiar?',
+    'Compara la familiar y las triples']) {
+    assert.equal(classifyServiceInquiry(text).kind,'none',text);
+    assert.deepEqual(fallbackRequests(text).map(r=>r.topic),['rooms']);
+  }
+  assert.equal(classifyServiceInquiry('¿Qué diferencia hay entre triple y familiar? ¿Y el sauna?').unknown,true);
+});
+
+for(const channel of ['instagram','whatsapp','facebook']) test(channel+': una pregunta guardada por la versión anterior vincula el sí a Familiar 1',async t=>{
+  const db=setup(t,channel);await db.sendViaMeta('No');
+  // Legacy drafts did not persist pending_quote_choice; the sent question is
+  // the only reliable reference, not the default Double quote in the draft.
+  db.storedHistory.push({author:'assistant',content:'¿Deseas elegir la habitación Familiar 1? 😊',created_at:NOW.toISOString()});
+  await db.sendViaMeta('Si');
+  assert.match(db.deliveries.at(-1),/^Familiar 1.*210\.00/);
+  assert.equal(db.state().category_slug,'familiar');
+  assert.equal(db.state().guest_reservation_consent,undefined);
+  assert.equal(db.notices.length,1);
+});
+
+test('una pregunta antigua o del operador no autoriza elegir la categoría ni aceptar',async t=>{
+  const db=setup(t);await db.send('No');
+  const context={whatsapp_mvp:structuredClone(db.state())};
+  const stale=handleQuoteDialogue({message:'Si quiero',context,categories:db.categories,now:NOW,
+    history:[{author:'assistant',content:'¿Deseas elegir la habitación Familiar 1? 😊',created_at:'2026-11-28T20:00:00Z'}]});
+  assert.equal(stale.action,undefined);
+  assert.equal(stale.context.whatsapp_mvp.reservation_offer,undefined);
+  await db.send('Me interesa Familiar 1');
+  const interrupted=handleQuoteDialogue({message:'Si',context:{whatsapp_mvp:db.state()},categories:db.categories,now:NOW,
+    history:[{author:'assistant',content:'¿Deseas elegir la habitación Familiar 1? 😊'},
+      {author:'admin',content:'¿Quieres que te llamemos?'}]});
+  assert.equal(interrupted.action,undefined);
+  assert.equal(interrupted.context.whatsapp_mvp.pending_quote_choice,undefined);
+});
+
+test('familiar genérica con dos familiares ofrecidas pide aclaración y no usa la Doble previa',()=>{
+  const quote_options=fixture.map(c=>({category_slug:c.slug,category_name:c.name}));
+  for(const message of ['Familiar','Me interesa la familiar pero es muy cara?']) {
+    const result=handleQuoteDialogue({message,context:{whatsapp_mvp:{state:'quoted',category_slug:'doble',quote_options}},categories:fixture,now:NOW});
+    assert.equal(result.action,undefined);
+    assert.match(result.reply,/Familiar 1.*Familiar 2/);
+    assert.equal(result.context.whatsapp_mvp.category_selection_pending,true);
+    assert.equal(result.context.whatsapp_mvp.reservation_offer,undefined);
+  }
 });
 
 test('sí a ver algo más económico muestra una alternativa, no acepta reservarla',async t=>{
