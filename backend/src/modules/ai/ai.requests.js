@@ -4,7 +4,6 @@ import { isDirectFaqQuestion } from './ai.faq-questions.js';
 import { policyInformationType } from './ai.policy-info.js';
 import { paymentInformationType } from './ai.payment-info.js';
 import { isTourismInquiry, isOwnDiningInquiry } from './ai.tourism.js';
-import { bedInventory } from '../rooms/guestComposition.js';
 
 const clean = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const TOPICS = ['booking', 'rooms', 'services', 'location', 'policy', 'payment', 'tourism'];
@@ -180,41 +179,4 @@ export async function answerGuestRequests({ message, history = [], now = new Dat
     ...(imageUrl ? { image_url: imageUrl } : {}), responseId: null, deterministic: true, mode: 'hotel_multiple_requests' };
 }
 
-// Descriptions/capacities come from the live public catalogue. No tariffs,
-// room numbers, inventory assertions or decisions are generated here.
-export function formatRoomComparison(categories, message, language = 'es') {
-  const available = categories.filter(c => c.is_active !== false);
-  const text = clean(message);
-  const selected = available.filter(c => text.includes(clean(c.name)) ||
-    (c.slug === 'doble' && /\bdobles?|double\b/.test(text)) ||
-    (c.slug === 'triple' && /\btriples?\b/.test(text)) ||
-    (/^familiar/.test(c.slug) && /\bfamiliar(?:es)?\b/.test(text)));
-  const quadruple = /\bcuadruples?|quadruples?\b/.test(text);
-  const lacksQuadruple = quadruple && !available.some(c => /cuadruple|quadruple/.test(clean(c.name)));
-  if (lacksQuadruple && !selected.some(c => /^familiar/.test(c.slug))) {
-    const family = available.find(c => /^familiar/.test(c.slug) && Number(c.capacity) >= 4);
-    if (family) selected.unshift(family);
-  }
-  if (!selected.length) return null;
-  const english = language === 'en';
-  const lines = selected.slice(0, 4).map(c => {
-    const beds = bedInventory(c), details = [];
-    if(beds.known) {
-      const label = n => english ? (n === 1 ? ' bed' : ' beds') : (n === 1 ? ' cama' : ' camas');
-      if(beds.double)details.push(beds.double + (english ? ' double' + label(beds.double) : label(beds.double) + ' de 2 plazas'));
-      if(beds.oneHalf)details.push(beds.oneHalf + (english ? ' one-and-a-half-size' + label(beds.oneHalf) : label(beds.oneHalf) + ' de 1½ plazas'));
-      if(beds.single>beds.oneHalf) {
-        const singles = beds.single-beds.oneHalf;
-        details.push(singles + (english ? ' single' + label(singles) : label(singles) + ' de 1 plaza'));
-      }
-    }
-    return c.name + ': ' + (english ? 'capacity for ' : 'capacidad para ') + Number(c.capacity) +
-      (english ? ' guests' : ' personas') + (details.length ? '; '+details.join(', ') : '') + '.';
-  });
-  if (lacksQuadruple) lines.unshift(english ? 'We do not list a category called Quadruple.' : 'No tenemos una categoría llamada Cuádruple.');
-  if (/\b(?:dos|2|two) dobles?\b|\btwo double rooms\b/.test(text)) {
-    const family = selected.some(c=>/^familiar/.test(c.slug));
-    lines.push(english ? 'Two double rooms keep the group in two separate rooms.' + (family ? ' A family room keeps the group together.' : '') : 'Dos dobles distribuyen al grupo en dos habitaciones.' + (family ? ' Una familiar permite alojarse juntos.' : ''));
-  }
-  return lines.join('\n');
-}
+export { formatRoomComparison } from './ai.room-comparison.js';

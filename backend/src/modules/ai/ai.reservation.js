@@ -7,6 +7,7 @@ import { appendRoomInvitation } from "./ai.room-invitation.js";
 import { applyBookingUnderstanding } from "./ai.booking-understanding.js";
 import { chosenQuotedOption } from "./ai.quote-choice.js";
 import { handleQuoteDialogue } from './ai.quote-dialogue.js';
+import { handleConversationPause } from './ai.conversation-pause.js';
 import { hasOccupancyRates, acceptsQuote, isCheaperRequest } from "./ai.occupancy-pricing.js";
 
 // Flujo global progresivo de atención y reservas. La disponibilidad y el importe requieren aprobación humana;
@@ -884,6 +885,8 @@ export function prepareGlobalReservation({ context = {}, category, totalAmount, 
 }
 
 export function handleGlobalReservationTurn(input) {
+  const pause=handleConversationPause(input);
+  if(pause)return pause;
   const dialogue=input.quoteDialogue || handleQuoteDialogue(input);
   if(dialogue) return validateProgressDates(dialogue,input,dialogue.context?.whatsapp_mvp?.language || 'es');
   let understood = input.understanding;
@@ -1317,6 +1320,7 @@ function handleReservationTurn({
   data.language = language;
   data.reservation_requested = state?.reservation_requested || reservationIntent(text);
   data.state = "collecting";
+  delete data.conversation_paused;
   data.intent_id = state?.intent_id || randomUUID();
   delete data.awaiting;
 

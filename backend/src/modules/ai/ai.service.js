@@ -56,6 +56,7 @@ import { isReservationIntent } from "./ai.booking-flow.js";
 import { getReservationRoomCategoriesService, withAvailableReservationRooms } from "../rooms/roomOccupancyRates.service.js";
 import { selectOccupancyQuote, quoteForCategory, formatOccupancyQuote, processingQuoteReply, isPriceVariationInquiry, priceVariationReply } from "./ai.occupancy-pricing.js";
 import { handleQuoteDialogue, needsQuoteDialogueHistory, requestCategoryAlternative } from './ai.quote-dialogue.js';
+import { isConversationPause, handleConversationPause } from './ai.conversation-pause.js';
 import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry, literalEnglishStayUnderstanding, isInformationOnlyStayInquiry } from "./ai.booking-understanding.js";
 
 import { hasRoomPreferences, normalizeRoomPreferences, roomPreferenceMatch, roomPreferenceLabel } from "../rooms/roomPreferences.js";
@@ -913,6 +914,15 @@ async function generateAiReplyInternal({
       mode: "conversation_presence" };
   }
 
+  if(isConversationPause(message)) {
+    const current=await loadBookingContext(channel,externalUserId);
+    const pause=handleConversationPause({message,context:current});
+    if(pause) {
+      if(JSON.stringify(pause.context)!==JSON.stringify(current))await saveBookingContext(channel,externalUserId,pause.context);
+      return {reply:pause.reply,responseId:null,deterministic:true,mode:pause.mode};
+    }
+  }
+
   if (isSpecificInquiryRequest(message)) {
     return {
       reply: SPECIFIC_INQUIRY_REPLY, responseId: null,
@@ -949,7 +959,8 @@ async function generateAiReplyInternal({
       answer: async (topic, question, language) => {
         if (topic === 'rooms') {
           const categories = await getPublicRoomCategoriesService();
-          return formatRoomComparison(categories, question, language) ||
+          const context=await loadBookingContext(channel,externalUserId);
+          return formatRoomComparison(categories, question, language,{quoteOptions:context.whatsapp_mvp?.quote_options}) ||
             (isRoomDetailsFollowup(question) || /fotos?|photos?|videos?|enlace|link/i.test(question)
               ? formatRoomDetailsReply(categories, question, language)
               : language === 'en' ? 'Which room categories would you like to compare?' : '¿Qué categorías de habitación deseas comparar?');
