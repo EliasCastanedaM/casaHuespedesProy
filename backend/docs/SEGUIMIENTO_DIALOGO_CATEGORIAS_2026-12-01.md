@@ -20,3 +20,5 @@ Al ejecutar las pruebas ampliadas contra la versión anterior (`54f3d1f`), pasan
 La validación privada con el modelo configurado se ejecuta por la cola existente, fijada al commit publicado, con conversaciones aisladas y fuentes del hotel de solo lectura. Esa prueba no equivale a recepción en las aplicaciones de Meta. La comprobación final con la cuenta del propietario sigue siendo una prueba distinta.
 
 No se cambian precios, recargos, capacidades ni descripciones de camas. No se modifican conversaciones reales ni reservas para realizar estas pruebas.
+
+El control de dependencias de GitHub detectó una vulnerabilidad crítica en `cross-spawn` 7.0.6, dependencia de desarrollo del panel. El archivo de bloqueo se actualiza únicamente a la versión compatible 7.1.2. No cambia el código del panel ni se desactiva el control de seguridad.
