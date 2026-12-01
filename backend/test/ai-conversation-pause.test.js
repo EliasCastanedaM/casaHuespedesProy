@@ -58,4 +58,12 @@ test('una petición explícita puede retomar el borrador pausado sin perder sus 
   assert.equal(resumed.action,'calculate_quote');
   assert.equal(resumed.context.whatsapp_mvp.conversation_paused,undefined);
   assert.equal(resumed.context.whatsapp_mvp.adults,2);
+  const undecided=handleGlobalReservationTurn({message:'Lo pensaré',context:{whatsapp_mvp:{...draft,pending_quote_choice:undefined,category_selection_pending:true}}});
+  assert.equal(undecided.context.whatsapp_mvp.category_slug,undefined);
+  assert.deepEqual(undecided.context.whatsapp_mvp.pricing_quote,draft.pricing_quote);
+  const resumedList=handleGlobalReservationTurn({message:'Quiero continuar con la reserva',context:undecided.context,
+    now:new Date('2026-12-01T23:00:00Z'),understanding:{intent:'continue',fields:{}},
+    categories:[{slug:'doble',name:'Doble - 2 Camas',capacity:2,bed_description:'2 camas de 1½ plazas',occupancy_rates:{1:120,2:140}}]});
+  assert.equal(resumedList.action,'calculate_quote');
+  assert.equal(resumedList.explicitCategory,false);
 });

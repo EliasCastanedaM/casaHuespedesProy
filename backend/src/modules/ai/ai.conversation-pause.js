@@ -16,6 +16,8 @@ export function handleConversationPause({message,context={}}) {
   let next=context;
   if(previous && ['collecting','quoted','browsing'].includes(previous.state) && !previous.booking?.id) {
     const draft={...previous,state:'browsing',conversation_paused:true};
+    // The first item of a displayed list was never the guest's selection.
+    if(previous.category_selection_pending)delete draft.category_slug;
     for(const key of ['awaiting','pending_quote_choice','pending_proposal','reservation_offer','guest_reservation_consent','staff_confirmation'])delete draft[key];
     next={...context,whatsapp_mvp:draft};
   }
