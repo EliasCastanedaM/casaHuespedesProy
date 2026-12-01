@@ -55,7 +55,7 @@ import { isReservationIntent } from "./ai.booking-flow.js";
 
 import { getReservationRoomCategoriesService, withAvailableReservationRooms } from "../rooms/roomOccupancyRates.service.js";
 import { selectOccupancyQuote, quoteForCategory, formatOccupancyQuote, processingQuoteReply, isPriceVariationInquiry, priceVariationReply } from "./ai.occupancy-pricing.js";
-import { handleQuoteDialogue, requestCategoryAlternative } from './ai.quote-dialogue.js';
+import { handleQuoteDialogue, needsQuoteDialogueHistory, requestCategoryAlternative } from './ai.quote-dialogue.js';
 import { BOOKING_UNDERSTANDING_PROMPT, BOOKING_UNDERSTANDING_SCHEMA, bookingUnderstandingInput, shouldUnderstandBooking, validateBookingUnderstanding, isStayPlanningInquiry, literalEnglishStayUnderstanding, isInformationOnlyStayInquiry } from "./ai.booking-understanding.js";
 
 import { hasRoomPreferences, normalizeRoomPreferences, roomPreferenceMatch, roomPreferenceLabel } from "../rooms/roomPreferences.js";
@@ -424,7 +424,10 @@ async function executeGlobalReservationAction({ progress, channel, externalUserI
         : (english ? `You prefer ${description}. Our team will confirm availability and the total for that option. 😊` : `Prefieres ${description}. Nuestro equipo confirmará la disponibilidad y el importe de esa opción. 😊`) + "\n\n" + reservationOfferQuestion(state.language, true);
       return { reply, responseId: null, deterministic: true, mode: enoughCapacity ? "reservation_offer" : "global_reservation_clarification" };
     }
-    if (onProcessing && progress.action !== 'accept_quote') await onProcessing(processingQuoteReply(state.language));
+    // Rechecking a displayed option must not send the initial calculation
+    // notice again. Inventory and rates are still read below on every action.
+    if (onProcessing && progress.action === 'calculate_quote' && !state.room_invitation_sent &&
+        !state.pricing_quote && !state.quote_options?.length) await onProcessing(processingQuoteReply(state.language));
     const accepting = progress.action === "accept_quote";
     const effective = accepting && state.pricing_quote?.room_preferences
       ? { ...state, room_preferences: state.pricing_quote.room_preferences,
@@ -804,7 +807,7 @@ async function loadStoredHistory(channel, externalUserId, currentMessage, { rece
   if (currentQa()) return structuredClone(currentQa().histories.get(conversationKey(channel, externalUserId)) || []);
   try {
     const result = await pool.query(
-      "SELECT author, content FROM meta_messages WHERE channel = $1 AND external_user_id = $2 AND content <> '' AND author <> 'system'" +
+      "SELECT author, content, created_at FROM meta_messages WHERE channel = $1 AND external_user_id = $2 AND content <> '' AND author <> 'system'" +
         (recentOnly ? " AND created_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'" : '') +
         " ORDER BY created_at DESC, id DESC LIMIT 20;",
       [channel, externalUserId]
@@ -1098,7 +1101,8 @@ async function generateAiReplyInternal({
         console.warn("No se pudieron cargar categorías para recomendar habitación:", diagnosticCode(error));
       }
     }
-    const dialogueHistory = current.whatsapp_mvp?.pending_quote_choice && !history.length
+    const dialogueHistory = needsQuoteDialogueHistory(message,current.whatsapp_mvp) &&
+      !history.some(m=>['assistant','admin'].includes(m.author||m.role))
       ? await loadStoredHistory(channel,externalUserId,message,{recentOnly:true}) : history;
     const quoteDialogue = handleQuoteDialogue({message,context:current,categories,history:dialogueHistory,now});
     if (!quoteDialogue && current.whatsapp_mvp?.pending_quote_choice) {
