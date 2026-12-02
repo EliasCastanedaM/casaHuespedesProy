@@ -1,3 +1,7 @@
+import { describeBeds } from './ai.room-comparison.js';
+import { bedInventory } from '../rooms/guestComposition.js';
+import { namedRoomCategories } from './ai.room-followup.js';
+
 const clean = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 export function isRoomDetailsInquiry(message) {
   const s = clean(message);
@@ -16,6 +20,16 @@ export function isHotelInformationInterruption(message) {
     /\b(?:servicios?|ubicacion|ubicad[oa]s?|direccion|desayuno|wifi|mascotas?|perros?|gatos?|politicas?|fotos?|terraza|estacionamiento)\b/.test(s);
 }
 export const ROOMS_PAGE_URL = 'https://www.casahuespedespimentel.com/habitaciones';
+
+export const isRoomMediaInquiry = message => /\b(?:fotos?|fotografias?|imagenes?|videos?|enlace|link|photos?|pictures?)\b/.test(clean(message));
+
+export function formatRoomCatalogReply(categories=[],message='',language='es') {
+  const en=language==='en',active=categories.filter(c=>c.is_active!==false);
+  const named=namedRoomCategories(active,message);
+  const selected=named.length?named:/\bfamiliares?\b/.test(clean(message))?active.filter(c=>/^familiar(?:-|$)/.test(c.slug)):active;
+  if(!selected.length)return en?'I cannot confirm the room categories right now. Our team can check them with you.':'No puedo confirmar ahora las categorías de habitación. Nuestro equipo puede revisarlas contigo.';
+  return selected.map(c=>`${c.name}: ${describeBeds(bedInventory(c),en)}${Number.isInteger(Number(c.capacity))&&Number(c.capacity)>0?`; ${en?'up to':'hasta'} ${Number(c.capacity)} ${en?'guests':'huéspedes'}`:''}.`).join('\n');
+}
 
 export function formatRoomDetailsReply(_categories, _message, language = 'es') {
   const intro = {

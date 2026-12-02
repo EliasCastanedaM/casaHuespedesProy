@@ -3,6 +3,16 @@
 export const MAX_REQUEST_GUESTS = 100;
 const clean = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+export function groupDistributionUnderstanding(message,state={}) {
+  if(!(Number(state.total_guests)>=8) || !['collecting','quoted','handoff'].includes(state.state) || /[¿?]/.test(message))return null;
+  const text=clean(message).replace(/[.!;,]/g,' ').replace(/\s+/g,' ').trim();
+  const answer=/^(?:sin preferencia|no tenemos preferencia|no preference|sem preferencia|pas de preference)(?: para (?:distribuirnos|la distribucion))?(?: (?:(?:queremos|necesitamos|solicitamos) )?(?:una )?cotizacion por (?:persona|categoria|tipo de habitacion))?$/;
+  if(!answer.test(text))return null;
+  const collected=collectCommercialRequests(message,state);
+  return {intent:'details',fields:{group_distribution:collected.group_distribution,
+    ...(collected.group_pricing_basis?{group_pricing_basis:collected.group_pricing_basis}:{})}};
+}
+
 export function collectCommercialRequests(message, previous = {}) {
   const text = clean(message), next = { ...previous };
   const affirmative = !/[¿?]/.test(text) || /\b(?:quiero|quisiera|prefiero|necesito|busco|queremos|nos gustaria|i want|we want|would like)\b/.test(text);

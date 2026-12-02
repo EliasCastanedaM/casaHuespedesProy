@@ -1,5 +1,5 @@
 import { mentionedFloors } from "../rooms/roomPreferences.js";
-import { MAX_REQUEST_GUESTS } from "./ai.commercial-requests.js";
+import { MAX_REQUEST_GUESTS, groupDistributionUnderstanding } from "./ai.commercial-requests.js";
 import { acceptsReservationOffer } from "./ai.reservation-consent.js";
 import { chosenQuotedOption } from "./ai.quote-choice.js";
 // The model interprets guest language only. It cannot set prices, availability,
@@ -63,6 +63,7 @@ Para sumar o restar viajeros usa el contexto actual solo si es inequívoco quié
 Fechas: resuelve fechas con fecha_hoy_peru (America/Lima) y la solicitud ACTUAL. Otra reserva sin fechas no hereda fechas anteriores. Distingue días, noches, entrada y salida. Si son inequívocas, devuelve fechas confirmadas en updates. Si hay dos interpretaciones razonables, ofrece una sola en proposal con entrada/salida ISO y evidencia literal; NO pongas esas fechas también en updates. Para una petición que menciona alojarse mañana y el día siguiente, propone esas dos noches con salida al tercer día. El sistema preguntará brevemente si es correcto y guardará la propuesta sin confirmarla. Nunca inventes una fecha si faltan datos para una propuesta razonable; entonces pregunta únicamente el dato pendiente en clarification. proposal=null en los demás casos.
 Una propuesta pendiente no equivale a fechas confirmadas: no la copies a updates salvo aceptación expresa del huésped. Las consultas hipotéticas o informativas nunca incluyen proposal ni updates.
 category_slug: solo matrimonial (Matrimonial Estándar), matrimonial-ejecutiva, doble, triple, familiar (Familiar 1), familiar-2. No traduzcas ni combines las familiares.
+Si el paso pendiente es group_distribution, «no tenemos preferencia» o «sin preferencia» son respuestas completas: conserva la distribución como fragmento literal y la modalidad por persona/categoría solicitada. No vuelvas a pedir una distribución concreta ni conviertas esa respuesta en unclear.
 room_quantity: cantidad de habitaciones de la categoría elegida afirmativamente (1 a 13), nunca cantidad de camas ni de huéspedes. «Prefiero dos habitaciones dobles» elige category_slug=doble y room_quantity=2. Comparar dos dobles con una familiar NO elige ninguna. Si elige una sola, informa 1; no heredes la cantidad de una opción anterior. Si pide distintas categorías juntas, pregunta cómo desea distribuirlas antes de elegir una categoría única.
 view: sea, street, interior. near_window es booleano. bed_preference: separate o matrimonial. young_children_share_bed es booleano y solo se informa si el huésped expresa compartir o necesitar cama propia; el motor valida su viabilidad.
 floor: piso solicitado explícitamente (entero 1 a 20). Preguntar en qué piso está una categoría no elige piso. larger_category: true si pide una categoría de mayor capacidad para tener más espacio; no afirma medidas físicas. special_rate_requested: true si solicita precio especial o intermedio; solo guarda la solicitud, nunca aprueba un descuento. group_distribution: fragmento literal breve con la distribución solicitada de varias habitaciones, sin precios ni datos personales. group_pricing_basis: per_person o per_category, solo si el huésped lo solicita. Conserva cantidades de grupos de 30 a 40 personas sin reducirlas; el límite de captura es 100 y no equivale a capacidad disponible.
@@ -85,6 +86,7 @@ Si el mensaje no aporta datos ni un cambio afirmativo, updates debe estar vacío
 export function shouldUnderstandBooking(message, state, bookingIntent = false) {
   const text = normalize(message);
   if (!text || text.length > 2400) return false;
+  if(groupDistributionUnderstanding(message,state))return false;
   if(state?.state==="quoted" && acceptsReservationOffer(message))return false;
   if(state?.state==="quoted" && chosenQuotedOption(message, state.quote_options))return false;
   if (state && !["collecting", "quoted", "handoff", "browsing"].includes(state.state)) return false;

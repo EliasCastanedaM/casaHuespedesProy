@@ -1,4 +1,5 @@
-import { MAX_REQUEST_GUESTS, collectCommercialRequests, commercialReviewOffer } from "./ai.commercial-requests.js";
+import { MAX_REQUEST_GUESTS, collectCommercialRequests, commercialReviewOffer, groupDistributionUnderstanding } from "./ai.commercial-requests.js";
+import { staySummaryFields, formatStaySummary } from './ai.stay-summary.js';
 import { childAgeAnswer } from "./ai.child-age-answer.js";
 import { reservationOfferQuestion, reservationInterestReply } from "./ai.reservation-consent.js";
 import { guestComposition, categoryBedPlan, minimumRequiredBedPlaces, CHILD_POLICY_VERSION, CHILD_NIGHTLY_SUPPLEMENT } from '../rooms/guestComposition.js';
@@ -902,6 +903,11 @@ export function prepareGlobalReservation({ context = {}, category, totalAmount, 
 export function handleGlobalReservationTurn(input) {
   const pause=handleConversationPause(input);
   if(pause)return pause;
+  const summary=staySummaryFields(input.message);
+  if(summary)return {handled:true,context:input.context||{},mode:'global_reservation_summary',
+    reply:formatStaySummary(input.context?.whatsapp_mvp,summary,input.context?.whatsapp_mvp?.language||'es')};
+  const distribution=groupDistributionUnderstanding(input.message,input.context?.whatsapp_mvp);
+  if(distribution)input={...input,understanding:distribution};
   const dialogue=input.quoteDialogue || handleQuoteDialogue(input);
   if(dialogue) return validateProgressDates(dialogue,input,dialogue.context?.whatsapp_mvp?.language || 'es');
   let understood = input.understanding;

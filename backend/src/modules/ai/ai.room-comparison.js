@@ -23,7 +23,7 @@ function descriptiveFacts(category,en) {
     view:views.length?join(views,en)+(views.length>1?(en?', depending on the room':', según la habitación'):''):null};
 }
 
-function describeBeds(b,en) {
+export function describeBeds(b,en) {
   if(!b.known)return en?'bed details not confirmed':'detalle de camas no confirmado';
   const parts=[];
   if(b.double)parts.push([b.double,en?'double':'2 plazas']);
@@ -75,7 +75,8 @@ export function formatRoomComparison(categories,message,language='es',{quoteOpti
   const capacityAsked=/\b(?:capacidad|personas|huespedes|capacity|guests|people)\b/.test(text)||twoDoubles||quadruple;
   const sizeAsked=/\b(?:metros|metraje|m2|amplia|amplias|grande|grandes|larger|bigger|square meters)\b|tamano de (?:la|las) habitacion/.test(text);
   const facts=selected.map(c=>descriptiveFacts(c,en));
-  const otherDifferences=['floor','view'].filter(field=>facts.every(f=>f[field])&&new Set(facts.map(f=>f[field])).size>1);
+  const bedsOnly=/\b(?:camas?|beds?)\b/.test(text) && !/\b(?:piso|vista|capacidad|tamano|metros|floor|view|capacity|size)\b/.test(text);
+  const otherDifferences=bedsOnly?[]:['floor','view'].filter(field=>facts.every(f=>f[field])&&new Set(facts.map(f=>f[field])).size>1);
   const lines=[];
   if(lacksQuadruple)lines.push(en?'We do not list a category called Quadruple.':'No tenemos una categoría llamada Cuádruple.');
   if(sizeAsked)lines.push(en?'We do not have confirmed room measurements.':'No tenemos medidas confirmadas de las habitaciones.');
