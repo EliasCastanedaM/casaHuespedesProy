@@ -1,0 +1,20 @@
+// Literal guest questions from the observed regression, without account IDs,
+// personal data or stored production contexts. Each booking starts explicitly.
+export const feedbackConversation = [
+  'que habitaciones tienen',
+  'me lo puedes decir por aqui?',
+  '¿En qué piso están Familiar 1 y Familiar 2?',
+  '¿Y qué diferencia hay entre sus camas?',
+  'que diferencia entre las camas de la familiar 1 y la familiar 2 hay?',
+  'Entonces, ¿la terraza es privada para Familiar 2?',
+  'Quiero reservar del 14 al 16 de enero de 2027 para dos adultos, sin niños ni mascotas. Necesito una habitación en primer piso.',
+  'Antes de decidir, ¿en qué piso está Familiar 2?',
+  'Prefiero la Matrimonial Ejecutiva en primer piso.',
+  'Ahora el piso no importa. Quiero una habitación más grande.',
+  'Prefiero Familiar 2.',
+  'Quiero un precio intermedio por ser solo dos personas.',
+  'Quiero hacer una nueva reserva del 14 al 16 de enero de 2027 para 30 adultos, sin niños ni mascotas.',
+  'No tenemos preferencia. Queremos una cotización por persona.',
+  'Ahora somos 40 adultos, sin niños ni mascotas.',
+  '¿Cuántas personas somos y para qué fechas?',
+];

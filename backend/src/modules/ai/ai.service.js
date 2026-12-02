@@ -1,6 +1,8 @@
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
-import { answerGuestRequests, REQUEST_PLAN_SCHEMA, REQUEST_PLAN_PROMPT, formatRoomComparison } from './ai.requests.js';
+import { answerGuestRequests, REQUEST_PLAN_SCHEMA, REQUEST_PLAN_PROMPT, formatRoomComparison, isRoomComparison } from './ai.requests.js';
+import { isRoomComparisonFollowup, isInlineRoomFollowup, resolveRoomComparison, followsRoomInformation } from './ai.room-followup.js';
+import { staySummaryFields, formatStaySummary } from './ai.stay-summary.js';
 import { normalizeFaqInquiry, isDirectFaqQuestion } from "./ai.faq-questions.js";
 import { reservationOfferQuestion, reservationInterestReply } from "./ai.reservation-consent.js";
 import { categoryBedPlan, minimumRequiredBedPlaces, CHILD_POLICY_VERSION } from '../rooms/guestComposition.js';
@@ -35,7 +37,7 @@ import { getPublicHotelServicesService } from "../services/service.service.js";
 import { formatPolicyInformationReply, policyInformationType } from "./ai.policy-info.js";
 import { isPolicyFollowup, resolvePolicyMessage } from './ai.policy-focus.js';
 import { getHotelGuestPolicyRulesService } from "../services/hotelPolicy.service.js";
-import { isRoomDetailsInquiry, formatRoomDetailsReply, isRoomDetailsFollowup, followsRoomQuote, guestCategoryDescription } from "./ai.category-info.js";
+import { isRoomDetailsInquiry, formatRoomDetailsReply, isRoomDetailsFollowup, followsRoomQuote, guestCategoryDescription, isRoomMediaInquiry, formatRoomCatalogReply } from "./ai.category-info.js";
 import { requiresManualReview, humanReviewReply, globalAssistantSocialLinks, isHotelSocialMediaInquiry } from "./ai.guest-rules.js";
 import {
   globalReservationContext,
@@ -932,6 +934,15 @@ async function generateAiReplyInternal({
     };
   }
 
+  // Self-contained questions about the current stay read confirmed context.
+  // They cannot change dates/guests or be reclassified as an unknown service.
+  const summaryFields=staySummaryFields(message);
+  if(summaryFields) {
+    const context=await loadBookingContext(channel,externalUserId);
+    return {reply:formatStaySummary(context.whatsapp_mvp,summaryFields,serviceReplyLanguage(message,history)),
+      responseId:null,deterministic:true,mode:'global_reservation_summary'};
+  }
+
   // Understand every request before any single-topic fast path can return.
   // The planner only selects literal questions; approved sources still answer
   // them, and the original reservation engine alone validates guest updates.
@@ -963,10 +974,14 @@ async function generateAiReplyInternal({
           const categories = await getPublicRoomCategoriesService();
           if (isRoomLocationInquiry(question)) return formatRoomLocationReply(categories,await getRoomLocationFactsService(),question,language);
           const context=await loadBookingContext(channel,externalUserId);
-          return formatRoomComparison(categories, question, language,{quoteOptions:context.whatsapp_mvp?.quote_options}) ||
-            (isRoomDetailsFollowup(question) || /fotos?|photos?|videos?|enlace|link/i.test(question)
-              ? formatRoomDetailsReply(categories, question, language)
-              : language === 'en' ? 'Which room categories would you like to compare?' : '¿Qué categorías de habitación deseas comparar?');
+          if(isRoomComparison(question)) {
+            const recent=isRoomComparisonFollowup(question)?(history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true})):[];
+            const resolved=resolveRoomComparison(question,categories,recent);
+            return resolved && formatRoomComparison(categories,resolved,language,{quoteOptions:context.whatsapp_mvp?.quote_options}) ||
+              (language==='en'?'Which room categories would you like to compare?':'¿Qué categorías de habitación deseas comparar?');
+          }
+          return isRoomMediaInquiry(question) || isRoomDetailsFollowup(question)
+            ? formatRoomDetailsReply(categories,question,language) : formatRoomCatalogReply(categories,question,language);
         }
         if (topic === 'services') {
           const reply = formatHotelServicesReply(await getPublicHotelServicesService(), question, { language, concise: true });
@@ -998,8 +1013,8 @@ async function generateAiReplyInternal({
     if (multiple) return multiple;
   }
 
-  // Room details use the official page, without changing the booking or loading
-  // a room catalogue. A short follow-up is resolved from the latest reply only.
+  // Room facts come from the live catalogue. Explicit media requests retain
+  // the official page; a link never replaces a question about room facts.
   if (isRoomLocationInquiry(message)) {
     try {
       const categories = await getPublicRoomCategoriesService();
@@ -1012,9 +1027,17 @@ async function generateAiReplyInternal({
         responseId:null,deterministic:true,mode:'room_location_information_unavailable'};
     }
   }
-  const roomHistory = isRoomDetailsFollowup(message)
+  const roomHistory = isRoomDetailsFollowup(message) || isInlineRoomFollowup(message)
     ? (history.length ? history : await loadStoredHistory(channel, externalUserId, message)) : history;
-  if (isRoomDetailsInquiry(message) || (isRoomDetailsFollowup(message) && followsRoomQuote(roomHistory))) {
+  const inlineRoomReply=isInlineRoomFollowup(message) && followsRoomInformation(roomHistory);
+  if (isRoomDetailsInquiry(message) || inlineRoomReply || (isRoomDetailsFollowup(message) && followsRoomQuote(roomHistory))) {
+    if(!isRoomMediaInquiry(message) && (!isRoomDetailsFollowup(message) || inlineRoomReply)) {
+      let categories=[];
+      try {categories=await getPublicRoomCategoriesService();}
+      catch(error){console.warn('No se pudo consultar el catálogo de habitaciones:',diagnosticCode(error));}
+      return {reply:formatRoomCatalogReply(categories,message,serviceReplyLanguage(message,roomHistory)),
+        responseId:null,deterministic:true,mode:'category_details'};
+    }
     return {
       reply: formatRoomDetailsReply([], message, serviceReplyLanguage(message, roomHistory)),
       responseId: null, deterministic: true, mode: 'category_details',

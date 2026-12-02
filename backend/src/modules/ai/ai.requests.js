@@ -1,5 +1,6 @@
 import { isHotelLocationInquiry } from './ai.location-info.js';
 import { isRoomLocationInquiry } from './ai.room-location.js';
+import { staySummaryFields } from './ai.stay-summary.js';
 import { isHotelServicesInquiry, classifyServiceInquiry } from './ai.services-info.js';
 import { isDirectFaqQuestion } from './ai.faq-questions.js';
 import { policyInformationType } from './ai.policy-info.js';
@@ -10,7 +11,7 @@ const clean = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, 
 const TOPICS = ['booking', 'rooms', 'services', 'location', 'policy', 'payment', 'tourism'];
 const BOOKING = /\b(?:reservar|reserva|disponibilidad|book|booking|availability|check.in|check.out)\b/;
 const COMPARE = /\b(?:diferencias?|compar\w*|versus|vs|compare|difference|diferenca)\b/;
-const ROOM = /\b(?:habitacion\w*|cuadruple\w*|dobles?|triples?|familiar\w*|matrimonial\w*|rooms?)\b/;
+const ROOM = /\b(?:habitacion\w*|cuadruple\w*|dobles?|triples?|familiar\w*|matrimonial\w*|rooms?|camas?|beds?)\b/;
 const OUTSIDE = /\b(?:tesis|guerra mundial|receta|programacion|codigo fuente|tarea escolar|trabajo academico)\b/;
 export const isRequestRecovery = s => !/\b(?:otra|nueva|another|new) (?:reserva|booking|reservation)\b/.test(clean(s)) && /\b(?:lo demas|lo otro|lo pendiente|lo que (?:te )?pedi|no (?:me )?(?:respondiste|contestaste)|falta(?:ste)? (?:responder|contestar)|faltan? (?:las?|mis?|tus?) (?:otras?|demas)|resto de (?:mis|las) preguntas|other questions|the rest|still waiting)\b/.test(clean(s));
 export const isRoomComparison = s => COMPARE.test(clean(s)) && ROOM.test(clean(s));
@@ -18,6 +19,7 @@ export const isRoomComparison = s => COMPARE.test(clean(s)) && ROOM.test(clean(s
 function topics(text) {
   const found = [];
   const s = clean(text);
+  if(staySummaryFields(text))found.push('booking');
   if (BOOKING.test(s) && !/\b(?:como (?:puedo |se )?reservar|how to book)\b/.test(s) &&
     (/\b(?:reserva|booking) para\b|\b(?:quiero|quisiera|deseo|necesito|ayudes|ayudame|want|would like|need)\b.{0,70}\b(?:reservar|reserva|book)\b/.test(s) ||
      /\b(?:disponibilidad|availability)\b/.test(s))) found.push('booking');
@@ -108,6 +110,7 @@ export function validateRequestPlan(raw, message, previous = '') {
       r.evidence.trim().length > 2 && r.evidence.length <= 2400 &&
       (r.source === 'current' ? message : previous && isRequestRecovery(message) ? previous : '').includes(r.evidence) &&
       !(r.topic === 'booking' && isRoomComparison(r.evidence)) &&
+      !(r.topic === 'services' && staySummaryFields(r.evidence)) &&
       !(r.topic === 'services' &&
         (isRoomComparison(r.evidence) || isRoomComparison(message) && ROOM.test(clean(r.evidence))) &&
         !isHotelServicesInquiry(r.evidence+'?')));
