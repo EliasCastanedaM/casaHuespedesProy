@@ -2,6 +2,7 @@ const clean = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g
 export function isRoomDetailsInquiry(message) {
   const s = clean(message);
   if (/\b(?:reservar|reserva|cancelar|pagar|disponibilidad|disponibles?|recomendar|recomiendas|recomienda|book|booking|reserve|cancel|pay|availability|available|recommend|precios?|tarifas?|prices?|rates?)\b/.test(s)) return false;
+  if (/\b(?:piso|floor)\b/.test(s) && /\b(?:adultos?|personas?|guests?)\b|\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}/.test(s)) return false;
   const topic = /\b(?:habitaciones?|categorias?|camas?|matrimonial|doble|triple|familiar|rooms?|bedrooms?|quartos?|chambres?)\b/.test(s);
   const asks = /\b(?:cuentame|explicame|explica|describe|detalles?|informacion|cuales|que|tipos|opciones|dime|tienen|compara|comparame|comparar|diferencias?|fotos?|fotografias?|imagenes?|videos?|enlace|link|photos?|pictures?|details|information|tell|show|detalhes)\b/.test(s);
   const followup = /\b(?:explicame|cuentame|describe)\b.*\b(?:cada una|una por una|todas|esas|las opciones)\b/.test(s);

@@ -1,4 +1,6 @@
 import { chosenQuotedOption, referencedQuotedOption } from './ai.quote-choice.js';
+import { collectCommercialRequests } from './ai.commercial-requests.js';
+import { collectRoomPreferences } from '../rooms/roomPreferences.js';
 
 const clean = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[¿?¡!.,]/g,' ').replace(/\s+/g,' ').trim();
 const yes = text => /^(?:si|si quiero|si por favor|si correcto|yes|yes please|yes i do|ok|okay|dale|de acuerdo|confirmo)$/.test(clean(text));
@@ -47,6 +49,11 @@ export function handleQuoteDialogue({message,context={},categories=[],history=[]
   const stored=context.whatsapp_mvp;
   const state=stored?.pricing_quote && stored.room_invitation_sent==null ? {...stored,room_invitation_sent:true} : stored;
   if(state?.state!=='quoted') return null;
+  // A named category may arrive together with new commercial conditions or a
+  // floor correction. Let the reservation engine collect and revalidate both.
+  const commercial=collectCommercialRequests(message);
+  if(commercial.larger_category !== undefined || commercial.special_rate_requested !== undefined ||
+      collectRoomPreferences(message,state.room_preferences).floor !== state.room_preferences?.floor) return null;
   const pending=state.pending_quote_choice;
   const offered=state.quote_options || [];
   const options=optionsFor(state,categories);

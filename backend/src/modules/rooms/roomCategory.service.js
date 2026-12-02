@@ -18,6 +18,18 @@ function publicCategoryRow(category) {
   };
 }
 
+// Internal inventory facts only; no unit numbers, prices or guest data.
+export async function getRoomLocationFactsService(db = pool) {
+  const result = await db.query(`
+    SELECT category_slug, floor_number, view_type, COUNT(*)::INTEGER AS room_count
+    FROM rooms
+    WHERE status = 'active' AND category_slug IS NOT NULL
+    GROUP BY category_slug, floor_number, view_type
+    ORDER BY category_slug, floor_number;
+  `);
+  return result.rows;
+}
+
 export async function getPublicRoomCategoriesService(db = pool) {
   const result = await db.query(`
     SELECT

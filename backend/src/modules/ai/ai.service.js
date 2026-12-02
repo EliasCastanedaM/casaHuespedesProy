@@ -10,7 +10,9 @@ import { env } from "../../config/env.js";
 import { pool } from "../../config/db.js";
 import {
   getPublicRoomCategoriesService,
+  getRoomLocationFactsService,
 } from "../rooms/roomCategory.service.js";
+import { isRoomLocationInquiry, formatRoomLocationReply } from './ai.room-location.js';
 import {
   createBookingByCategoryService,
   getBookingByIntentService,
@@ -959,6 +961,7 @@ async function generateAiReplyInternal({
       answer: async (topic, question, language) => {
         if (topic === 'rooms') {
           const categories = await getPublicRoomCategoriesService();
+          if (isRoomLocationInquiry(question)) return formatRoomLocationReply(categories,await getRoomLocationFactsService(),question,language);
           const context=await loadBookingContext(channel,externalUserId);
           return formatRoomComparison(categories, question, language,{quoteOptions:context.whatsapp_mvp?.quote_options}) ||
             (isRoomDetailsFollowup(question) || /fotos?|photos?|videos?|enlace|link/i.test(question)
@@ -997,6 +1000,18 @@ async function generateAiReplyInternal({
 
   // Room details use the official page, without changing the booking or loading
   // a room catalogue. A short follow-up is resolved from the latest reply only.
+  if (isRoomLocationInquiry(message)) {
+    try {
+      const categories = await getPublicRoomCategoriesService();
+      const inventory = await getRoomLocationFactsService();
+      return {reply:formatRoomLocationReply(categories,inventory,message,serviceReplyLanguage(message,history)),
+        responseId:null,deterministic:true,mode:'room_location_information'};
+    } catch (error) {
+      console.warn('No se pudo consultar la ubicación de habitaciones:',diagnosticCode(error));
+      return {reply:'No puedo confirmar ahora el piso de esa habitación. Nuestro equipo puede verificarlo contigo.',
+        responseId:null,deterministic:true,mode:'room_location_information_unavailable'};
+    }
+  }
   const roomHistory = isRoomDetailsFollowup(message)
     ? (history.length ? history : await loadStoredHistory(channel, externalUserId, message)) : history;
   if (isRoomDetailsInquiry(message) || (isRoomDetailsFollowup(message) && followsRoomQuote(roomHistory))) {

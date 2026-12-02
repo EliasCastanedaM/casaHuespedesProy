@@ -131,8 +131,10 @@ export function selectOccupancyQuote(categories, state, { cheaper = false, expli
   const categoryOrder=['matrimonial','matrimonial-ejecutiva','doble','triple','familiar','familiar-2'];
   const rank=(a,b)=>Number(a.capacity)-Number(b.capacity)||Number(a.price_per_night)-Number(b.price_per_night)||categoryOrder.indexOf(a.slug)-categoryOrder.indexOf(b.slug);
   const availableTiers=list=>list.filter(c=>!Array.isArray(c.available_rooms)||c.available_rooms.length>0).sort(rank).slice(0,3);
-  if(!explicitCategory)fitting=availableTiers(fitting);
+  const upgrade = list => state.larger_category && guests <= 2 ? list.filter(c=>Number(c.capacity)>2) : list;
+  fitting=upgrade(fitting);
   const preferences = normalizeRoomPreferences(state.room_preferences || collectRoomPreferences(state.preferences));
+  if(!explicitCategory && !preferences.floor && !state.larger_category)fitting=availableTiers(fitting);
   const hasAvailability = active.some(c=>Array.isArray(c.available_rooms));
   const selectRooms = (list,prefs) => list.map(c=>({
     ...c,
@@ -140,6 +142,7 @@ export function selectOccupancyQuote(categories, state, { cheaper = false, expli
       ? c.available_rooms.filter(room=>roomPreferenceMatch(room,prefs,{allowUnverifiedWindow:true})) : null,
   })).filter(c=>c.matching_rooms === null || c.matching_rooms.length>0);
   let candidates = selectRooms(fitting,preferences);
+  if(!explicitCategory)candidates=candidates.sort(rank).slice(0,3);
   // In isolated calculator use, metadata may be absent. Runtime always supplies
   // physical-room availability and never infers a view from a whole category.
   if(!hasAvailability && hasRoomPreferences(preferences)) {
@@ -150,9 +153,10 @@ export function selectOccupancyQuote(categories, state, { cheaper = false, expli
   if(!candidates.length && hasAvailability) {
     fallback=true;
     const relaxed = preferences.near_window ? {near_window:true} : {};
-    const alternatives=availableTiers(bedPreference(active));
+    const alternatives=availableTiers(upgrade(bedPreference(active)));
     candidates=selectRooms(alternatives,preferences);
     if(!candidates.length)candidates=selectRooms(alternatives,relaxed);
+    if(preferences.floor)candidates=candidates.map(c=>({...c,matching_rooms:c.matching_rooms.filter(r=>roomFeatures(r).floor!=null)})).filter(c=>c.matching_rooms.length);
   }
   let quotes=candidates.map(c=>{
     const quote=quoteForCategory(c,state);
@@ -160,12 +164,14 @@ export function selectOccupancyQuote(categories, state, { cheaper = false, expli
     if(c.matching_rooms) {
       const room=c.matching_rooms.find(r=>roomFeatures(r).near_window===true)||c.matching_rooms[0];
       const features=roomFeatures(room);
-      const effective=fallback ? normalizeRoomPreferences({view:features.view,near_window:preferences.near_window}) : preferences;
+      const effective=fallback ? normalizeRoomPreferences({view:features.view,near_window:preferences.near_window,floor:features.floor}) : preferences;
       Object.assign(quote,{
         room_preferences:effective,
         preference_fallback:fallback,
         requested_room_preferences:preferences,
         actual_view:features.view,
+        actual_floor:features.floor,
+        larger_category:state.larger_category===true,
         sea_second_row:features.view==="sea" && /segunda fila/.test(clean(room.view_type)),
         window_verification_required:preferences.near_window===true && features.near_window===null,
         internal_assignment:{room_id:Number(room.id),room_number:room.room_number||null,view_type:room.view_type||null},
@@ -193,8 +199,11 @@ export function formatOccupancyQuote(quote, language = "es", { noLowerPrice = fa
     fr: { night: 'par nuit', total: 'Total', nights: 'nuit(s)', noLower: "Il n’y a pas d’option adaptée moins chère." },
   }[language];
   if (!labels) return formatOccupancyQuote(quote, 'es', { noLowerPrice, alternatives, requireChoice, includeRoomInvitation });
-  const view = (quote.actual_view ? roomPreferenceLabel({view:quote.actual_view},language) : "") +
-    (quote.sea_second_row ? ({es:" desde segunda fila",en:" from the second row",pt:" da segunda fileira",fr:" depuis la deuxième rangée"})[language] || "" : "");
+  const view = [
+    quote.actual_view ? roomPreferenceLabel({view:quote.actual_view},language) +
+      (quote.sea_second_row ? ({es:" desde segunda fila",en:" from the second row",pt:" da segunda fileira",fr:" depuis la deuxième rangée"})[language] || "" : "") : "",
+    quote.actual_floor ? roomPreferenceLabel({floor:quote.actual_floor},language) : "",
+  ].filter(Boolean).join("; ");
   const requested=roomPreferenceLabel(quote.requested_room_preferences,language);
   const prefix=quote.preference_fallback ? ({
     es:"Para esas fechas, la opción solicitada" + (requested ? " con " + requested : "") + " no figura disponible en nuestro registro. Te propongo una alternativa de capacidad adecuada" + (view ? " con " + view : "") + ". ",
@@ -206,6 +215,7 @@ export function formatOccupancyQuote(quote, language = "es", { noLowerPrice = fa
     ? [quote, ...alternatives] : [quote];
   const rows = quotes.map((item, index) =>
     (quotes.length > 1 ? (index + 1) + ') ' : '') + item.category_name +
+    (item.actual_floor && (quote.requested_room_preferences?.floor || quote.room_preferences?.floor) ? ' · '+roomPreferenceLabel({floor:item.actual_floor},language) : '') +
     ' · ' + (item.min_nightly_amount != null && item.min_nightly_amount !== item.max_nightly_amount
       ? money(item.min_nightly_amount) + '–' + money(item.max_nightly_amount) : money(item.total_nightly_amount)) + ' ' + labels.night +
     '. ' + labels.total + ' ' + item.nights + ' ' + labels.nights + ': ' + money(item.total_amount) + '.');
@@ -216,7 +226,13 @@ export function formatOccupancyQuote(quote, language = "es", { noLowerPrice = fa
     pt: "Qual categoria prefere? Indique o nome ou número da opção.",
     fr: "Quelle catégorie préférez-vous ? Indiquez son nom ou son numéro.",
   })[language];
-  const summary=prefix + rows.join('\n');
+  const upgradeNote=quote.larger_category ? ({
+    es:'Estas categorías tienen mayor capacidad; no tenemos medidas confirmadas de las habitaciones.\n',
+    en:'These categories have greater capacity; we do not have confirmed room measurements.\n',
+    pt:'Estas categorias têm maior capacidade; não temos medidas confirmadas dos quartos.\n',
+    fr:"Ces catégories ont une capacité supérieure ; les dimensions des chambres ne sont pas confirmées.\n",
+  })[language] : '';
+  const summary=upgradeNote + prefix + rows.join('\n');
   return (includeRoomInvitation ? appendRoomInvitation(summary, language) : summary) + '\n\n' +
     (requireChoice ? choiceQuestion : reservationOfferQuestion(language));
 }

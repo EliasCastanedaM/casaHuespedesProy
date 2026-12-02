@@ -147,6 +147,7 @@ export async function searchAvailableRoomsService(input = {}, db = pool) {
       r.room_number,
       r.view_type,
       r.floor_label,
+      r.floor_number,
       r.room_type,
       r.category_slug,
       r.amenities,
