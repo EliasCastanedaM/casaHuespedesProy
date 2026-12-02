@@ -376,11 +376,13 @@ test("una modificación posterior a la aprobación invalida la validación y dev
 });
 
 test("los grupos de 8 o más no pueden usar el registro automático de una sola habitación", () => {
-  const request = turn(
+  const collecting = turn(
     "Quiero reservar del 20/11/2026 al 22/11/2026 para 8 adultos sin niños y sin mascotas"
   );
-  assert.equal(request.mode, "reservation_offer");
-  assert.match(request.reply, /varias habitaciones/);
+  assert.equal(collecting.context.whatsapp_mvp.awaiting, "group_distribution");
+  const request = turn("Sin preferencia", collecting.context);
+  assert.equal(request.mode, "commercial_review_offer");
+  assert.match(request.reply, /distribución y cotización/);
   assert.throws(() => prepareGlobalReservation({ channel: "whatsapp",
     context: reviewContext(request),
     category: { slug: "familiar", name: "Familiar 1", capacity: 5, price_per_night: 250 },

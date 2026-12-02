@@ -19,6 +19,7 @@ function descriptiveFacts(category,en) {
     if(/\bvista a la calle\b/.test(text))views.push(en?'street view':'vista a la calle');
   }
   return {floor:floorNumber?(en?`floor ${floorNumber}`:`${floorNumber}.º piso`):null,
+    directTerrace:/acceso directo.{0,20}terraza/.test(text)?(en?'direct access to the shared terrace':'acceso directo a la terraza compartida'):null,
     view:views.length?join(views,en)+(views.length>1?(en?', depending on the room':', según la habitación'):''):null};
 }
 
@@ -83,6 +84,7 @@ export function formatRoomComparison(categories,message,language='es',{quoteOpti
     lines.push(...selected.map((c,i)=>c.name+': '+[
       ...(bedDifference?[describeBeds(beds[i],en)]:[]),
       ...otherDifferences.map(field=>facts[i][field]),
+      ...(facts[i].directTerrace?[facts[i].directTerrace]:[]),
       ...(capacityAsked?[`${en?'capacity for ':'capacidad para '}${Number(c.capacity)} ${en?'guests':'personas'}`]:[]),
     ].join('; ')+'.'));
   } else if(bedDifference||capacityAsked||selected.length===1||!allBedsKnown&&!capacityDifference) {

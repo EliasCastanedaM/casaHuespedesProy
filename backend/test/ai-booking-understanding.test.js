@@ -33,7 +33,7 @@ test("rechaza datos inválidos, campos operativos, evidencia inventada e incoher
   const message = "Quiero cambiar mi solicitud";
   const output = updates => ({ intent: "correction", updates: updates.map(([field, value, evidence = message]) => ({ field, value, evidence })), clarification: null });
   for (const updates of [
-    [["adults", -1]], [["adults", 31]], [["adults", "2"]], [["adults", 2, "no fue dicho"]],
+    [["adults", -1]], [["adults", 101]], [["adults", "2"]], [["adults", 2, "no fue dicho"]],
     [["child_ages", [18]]], [["child_ages", [3, 7]], ["children", 1]],
     [["adults", 2], ["adults", 3]], [["children", 2], ["total_guests", 1]],
     [["check_in", "2026-02-30"]], [["check_in", "2026-12-28"], ["check_out", "2026-12-25"]],
@@ -95,7 +95,7 @@ test('recuperación literal inglesa valida calendario, cantidades y mensaje comp
   assert.equal(alternate.fields.check_out, '2027-10-03');
   for (const message of [
     'Do you have a room for two adults from February 30 to March 2, 2027?',
-    'Do you have a room for 31 adults from December 10 to December 12, 2026?',
+    'Do you have a room for 101 adults from December 10 to December 12, 2026?',
     'Do you have a room for 0 adults from December 10 to December 12, 2026?',
     'Do you have a room for two adults from December 12 to December 10, 2026?',
     'Do you have a room for two adults from Smarch 10 to March 12, 2027?',

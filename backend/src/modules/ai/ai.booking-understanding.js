@@ -1,8 +1,10 @@
+import { mentionedFloors } from "../rooms/roomPreferences.js";
+import { MAX_REQUEST_GUESTS } from "./ai.commercial-requests.js";
 import { acceptsReservationOffer } from "./ai.reservation-consent.js";
 import { chosenQuotedOption } from "./ai.quote-choice.js";
 // The model interprets guest language only. It cannot set prices, availability,
 // staff approvals, payment status, identifiers or customer identity.
-const fieldNames = ["adults", "children", "child_ages", "total_guests", "pets", "check_in", "check_out", "category_slug", "room_quantity", "view", "near_window", "young_children_share_bed", "bed_preference"];
+const fieldNames = ["adults", "children", "child_ages", "total_guests", "pets", "check_in", "check_out", "category_slug", "room_quantity", "view", "near_window", "young_children_share_bed", "bed_preference", "floor", "larger_category", "special_rate_requested", "group_distribution", "group_pricing_basis"];
 const intents = ["details", "correction", "new_request", "continue", "hypothetical", "information", "unclear"];
 const categories = ["matrimonial", "matrimonial-ejecutiva", "doble", "triple", "familiar", "familiar-2"];
 const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -63,7 +65,8 @@ Una propuesta pendiente no equivale a fechas confirmadas: no la copies a updates
 category_slug: solo matrimonial (Matrimonial Estándar), matrimonial-ejecutiva, doble, triple, familiar (Familiar 1), familiar-2. No traduzcas ni combines las familiares.
 room_quantity: cantidad de habitaciones de la categoría elegida afirmativamente (1 a 13), nunca cantidad de camas ni de huéspedes. «Prefiero dos habitaciones dobles» elige category_slug=doble y room_quantity=2. Comparar dos dobles con una familiar NO elige ninguna. Si elige una sola, informa 1; no heredes la cantidad de una opción anterior. Si pide distintas categorías juntas, pregunta cómo desea distribuirlas antes de elegir una categoría única.
 view: sea, street, interior. near_window es booleano. bed_preference: separate o matrimonial. young_children_share_bed es booleano y solo se informa si el huésped expresa compartir o necesitar cama propia; el motor valida su viabilidad.
-No incluyas datos personales, números de habitación, tarifas, descuentos, aprobaciones, pagos ni campos fuera del esquema.
+floor: piso solicitado explícitamente (entero 1 a 20). Preguntar en qué piso está una categoría no elige piso. larger_category: true si pide una categoría de mayor capacidad para tener más espacio; no afirma medidas físicas. special_rate_requested: true si solicita precio especial o intermedio; solo guarda la solicitud, nunca aprueba un descuento. group_distribution: fragmento literal breve con la distribución solicitada de varias habitaciones, sin precios ni datos personales. group_pricing_basis: per_person o per_category, solo si el huésped lo solicita. Conserva cantidades de grupos de 30 a 40 personas sin reducirlas; el límite de captura es 100 y no equivale a capacidad disponible.
+No incluyas datos personales, números de habitación, importes, porcentajes de descuento, aprobaciones, pagos ni campos fuera del esquema.
 
 EJEMPLOS (guía de interpretación, no datos del huésped)
 Mensaje: Voy con mi señora y mis dos peques de tres y siete. => details; adults=2, children=2, child_ages=[3,7]. Sin inventar mascotas ni fechas.
@@ -97,6 +100,8 @@ export function shouldUnderstandBooking(message, state, bookingIntent = false) {
 export function isStayPlanningInquiry(message) {
   const text = normalize(message);
   if (/\b(?:busco|buscamos|necesito|necesitamos|quisiera|queremos|me gustaria|looking for|i need|we need|would like)\b.{0,45}\b(?:alojamiento|hospedaje|habitaciones?|estadia|accommodation|rooms?|a place to stay)\b/.test(text)) return true;
+  if (/\b(?:quiero|busco|quisiera|necesito|queremos)\b.{0,60}\b(?:habitacion|habitaciones)\b/.test(text)) return true;
+  if (/\b(?:cotizar|cotizacion|alojamiento|habitaciones?|hospedaje)\b/.test(text) && /\b(?:grupo|personas|adultos|huespedes)\b/.test(text)) return true;
   // Availability questions can carry a concrete stay without saying "book".
   // This only opens interpretation; the validated intent still controls updates.
   const availability = /\b(?:do you have|is there|are there)\b.{0,45}\b(?:rooms?|accommodation)\b/.test(text) ||
@@ -123,7 +128,7 @@ export function bookingUnderstandingInput(message, state = {}, now = new Date())
   };
   for (const key of fieldNames) if (state[key] !== undefined) selected[key] = state[key];
   if (state.room_preferences) selected.room_preferences = {
-    view: state.room_preferences.view, near_window: state.room_preferences.near_window,
+    view: state.room_preferences.view, near_window: state.room_preferences.near_window, floor: state.room_preferences.floor,
   };
   return JSON.stringify({
     fecha_hoy_peru: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Lima", year: "numeric", month: "2-digit", day: "2-digit" }).format(now),
@@ -170,11 +175,17 @@ export function validateBookingUnderstanding(raw, message, state = {}) {
     const { field, value, evidence } = update;
     if (!fieldNames.includes(field) || Object.hasOwn(fields, field) || typeof evidence !== "string" || !normalize(evidence) || !normalize(message).includes(normalize(evidence))) return null;
     if (["adults", "children", "total_guests", "pets"].includes(field)) {
-      if (!Number.isInteger(value) || value < (["adults", "total_guests"].includes(field) ? 1 : 0) || value > 30) return null;
+      if (!Number.isInteger(value) || value < (["adults", "total_guests"].includes(field) ? 1 : 0) || value > (field === "pets" ? 30 : MAX_REQUEST_GUESTS)) return null;
+    } else if (field === "floor") {
+      if (!Number.isInteger(value) || value < 1 || value > 20 || !mentionedFloors(evidence).some(f=>f.floor===value)) return null;
+    } else if (field === "group_pricing_basis") {
+      if (!["per_person", "per_category"].includes(value)) return null;
+    } else if (field === "group_distribution") {
+      if (typeof value !== "string" || !value.trim() || value.length > 240 || !normalize(evidence).includes(normalize(value)) || /https?:|www\.|S\/|\$|@|[<>]/i.test(value)) return null;
     } else if (field === "room_quantity") {
       if (!Number.isInteger(value) || value < 1 || value > 13) return null;
     } else if (field === "child_ages") {
-      if (!Array.isArray(value) || value.length > 30 || value.some(age => !Number.isInteger(age) || age < 0 || age > 17)) return null;
+      if (!Array.isArray(value) || value.length > MAX_REQUEST_GUESTS || value.some(age => !Number.isInteger(age) || age < 0 || age > 17)) return null;
     } else if (["check_in", "check_out"].includes(field)) {
       if (!validDate(value)) return null;
     } else if (field === "category_slug") {
@@ -214,16 +225,17 @@ export function applyBookingUnderstanding(previous, fields) {
   const next = { ...previous };
   if (fields.category_slug && fields.category_slug !== previous.category_slug && fields.room_quantity == null) delete next.room_quantity;
   for (const [key, value] of Object.entries(fields)) {
-    if (!["view", "near_window"].includes(key)) next[key] = Array.isArray(value) ? [...value] : value;
+    if (!["view", "near_window", "floor"].includes(key)) next[key] = Array.isArray(value) ? [...value] : value;
   }
   if (fields.children !== undefined && fields.children !== previous.children && !fields.child_ages) delete next.child_ages;
   if (next.children === 0) next.child_ages = [];
   if (fields.child_ages && next.children == null) next.children = fields.child_ages.length;
   if (fields.total_guests != null && fields.adults == null && next.children != null) next.adults = fields.total_guests - next.children;
   if (next.adults != null && next.children != null) next.total_guests = next.adults + next.children;
-  if (fields.view || fields.near_window !== undefined) {
+  if (fields.view || fields.near_window !== undefined || fields.floor !== undefined) {
     next.room_preferences = { ...previous.room_preferences };
     if (fields.view) next.room_preferences.view = fields.view;
+    if (fields.floor !== undefined) next.room_preferences.floor = fields.floor;
     if (fields.near_window !== undefined) next.room_preferences.near_window = fields.near_window;
   }
   return next;

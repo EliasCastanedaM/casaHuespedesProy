@@ -1,4 +1,5 @@
 import { isHotelLocationInquiry } from './ai.location-info.js';
+import { isRoomLocationInquiry } from './ai.room-location.js';
 import { isHotelServicesInquiry, classifyServiceInquiry } from './ai.services-info.js';
 import { isDirectFaqQuestion } from './ai.faq-questions.js';
 import { policyInformationType } from './ai.policy-info.js';
@@ -20,13 +21,14 @@ function topics(text) {
   if (BOOKING.test(s) && !/\b(?:como (?:puedo |se )?reservar|how to book)\b/.test(s) &&
     (/\b(?:reserva|booking) para\b|\b(?:quiero|quisiera|deseo|necesito|ayudes|ayudame|want|would like|need)\b.{0,70}\b(?:reservar|reserva|book)\b/.test(s) ||
      /\b(?:disponibilidad|availability)\b/.test(s))) found.push('booking');
-  if (isRoomComparison(text)) found.push('rooms');
-  if (isHotelLocationInquiry(text)) found.push('location');
+  if (isRoomComparison(text) || isRoomLocationInquiry(text)) found.push('rooms');
+  if (isHotelLocationInquiry(text) && !isRoomLocationInquiry(text)) found.push('location');
   const service = classifyServiceInquiry(text);
   const policy = policyInformationType(text);
   const serviceIsLocation = found.includes('location') && (!service.slugs.length || service.slugs.every(s => ['estacionamiento','taxi','traslado-aeropuerto'].includes(s)));
+  const serviceIsRoomLocation = isRoomLocationInquiry(text) && !service.unknown && service.slugs.every(s => ['terraza','cocina-compartida','salon-compartido'].includes(s));
   const serviceIsPolicy = policy && service.slugs.length && service.slugs.every(s => s === 'mascotas');
-  if ((service.kind !== 'none' || isOwnDiningInquiry(text)) && !serviceIsLocation && !serviceIsPolicy) found.push('services');
+  if ((service.kind !== 'none' || isOwnDiningInquiry(text)) && !serviceIsLocation && !serviceIsPolicy && !serviceIsRoomLocation) found.push('services');
   if (policy) found.push('policy');
   if (paymentInformationType(text)) found.push('payment');
   if (isTourismInquiry(text) && !found.includes('location')) found.push('tourism');

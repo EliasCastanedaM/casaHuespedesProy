@@ -32,6 +32,7 @@ function createBookingPool({ failPayment = false } = {}) {
       id: 14,
       name: "Habitación Triple #407",
       room_number: "407",
+      floor_number: 2,
       category_slug: "triple",
       category_name: "Triple",
       category_capacity: 3,
@@ -205,6 +206,18 @@ const options = {
   bookingIntentId: INTENT_ID,
   conversation: { channel: "web", externalUserId: "session-1" },
 };
+
+test('la asignación transaccional respeta el piso real y revierte un piso incompatible sin enviar correos', async () => {
+  const wrongPool=createBookingPool(),wrongEmails=[];
+  await assert.rejects(createBookingService({...bookingInput,room_preferences:{floor:4}},options,createDependencies(wrongPool,wrongEmails)),e=>e.statusCode===409);
+  assert.equal(wrongPool.snapshot().bookings.length,0);
+  assert.equal(wrongPool.snapshot().customers.length,0);
+  assert.equal(wrongEmails.length,0);
+  const rightPool=createBookingPool(),rightEmails=[];
+  await createBookingService({...bookingInput,room_preferences:{floor:2}},options,createDependencies(rightPool,rightEmails));
+  assert.equal(rightPool.snapshot().bookings.length,1);
+  assert.equal(rightEmails.length,1);
+});
 
 test("misma booking_intent_id secuencial crea un solo booking y un solo correo", async () => {
   const fakePool = createBookingPool();

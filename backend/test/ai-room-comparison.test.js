@@ -71,6 +71,7 @@ test('piso y vista se comparan solo si ambas categorías tienen datos confirmado
   const reply=formatRoomComparison(source,'Compara Familiar 1 y Familiar 2');
   assert.match(reply,/Familiar 1:.*2\.º piso; vista interior/);
   assert.match(reply,/Familiar 2:.*4\.º piso; vista al mar/);
+  assert.match(reply,/Familiar 2:.*acceso directo a la terraza compartida/);
   assert.doesNotMatch(reply,/desayuno|capacidad/i);
   const shared=formatRoomComparison(source,'Compara Triple y Familiar 1');
   assert.doesNotMatch(shared,/piso|vista interior/);

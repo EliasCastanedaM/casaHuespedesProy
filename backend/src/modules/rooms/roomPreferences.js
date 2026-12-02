@@ -1,6 +1,19 @@
 const clean = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const VIEWS = new Set(["sea", "exterior", "interior"]);
 
+export function mentionedFloors(value) {
+  const text = clean(value);
+  const names = { primer:1, primero:1, segundo:2, tercer:3, tercero:3, cuarto:4, quinto:5,
+    first:1, second:2, third:3, fourth:4, fifth:5 };
+  return [...text.matchAll(/\b(primer|primero|segundo|tercer|tercero|cuarto|quinto|first|second|third|fourth|fifth|\d{1,2})(?:\s*[.º°]+|st|nd|rd|th)?\s+(?:piso|floor)\b|\b(?:piso|floor)\s+(\d{1,2})\b/g)]
+    .map(match=>({floor:names[match[1]] || Number(match[1] || match[2]),index:match.index}))
+    .filter(({floor})=>Number.isInteger(floor) && floor>=1 && floor<=20);
+}
+
+export function floorFromText(value) {
+  return mentionedFloors(value)[0]?.floor ?? null;
+}
+
 export function normalizeRoomPreferences(value = {}) {
   value = value && typeof value === "object" ? value : {};
   return {
@@ -8,12 +21,24 @@ export function normalizeRoomPreferences(value = {}) {
     ...(value.near_window === true ? { near_window: true } : {}),
     ...(value.terrace === true ? { terrace: true } : {}),
     ...(value.balcony === true ? { balcony: true } : {}),
+    ...(Number.isInteger(value.floor) && value.floor >= 1 && value.floor <= 20 ? { floor: value.floor } : {}),
   };
 }
 
 export function collectRoomPreferences(message, previous = {}) {
   const text = clean(message);
   const next = normalizeRoomPreferences(previous);
+  const concreteAvailability = /\b(?:tienen|hay|disponibilidad)\b/.test(text) && /\b(?:adultos?|personas?)\b|\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}/.test(text);
+  if ((concreteAvailability || !/[¿?]/.test(text) || /\b(?:quiero|prefiero|quisiera|necesito|busco|would like|i need|i want|puede ser|podria ser)\b/.test(text)) &&
+      !/\b(?:en que|cual|que piso|what floor|which floor)\b/.test(text) &&
+      (!/\b(?:compara|diferencias?|comparacion)\b/.test(text) || /\b(?:quiero|prefiero|necesito|busco)\b/.test(text))) {
+    for (const {floor,index} of mentionedFloors(text)) {
+      const negated=/\b(?:ya no quiero|no quiero|no necesito|no prefiero|evitar|sin|not|avoid)\s+(?:(?:una?|la|habitacion|habitaciones|en|el|del|de|dormir|estar|quedarme|alojarme|que|sea|me|a|the|room|on)\s+)*$/.test(text.slice(0,index));
+      if (negated) {if(next.floor===floor)delete next.floor;}
+      else next.floor=floor;
+    }
+  }
+  if (/\b(?:cualquier piso|sin preferencia de piso|el piso no importa|no importa el piso|any floor)\b/.test(text)) delete next.floor;
   if (/\b(?:diferencias?|compara|comparar|comparacion|que vistas|cuales vistas)\b/.test(text) &&
       !/\b(?:prefiero|quiero|quisiera|necesito|busco)\b/.test(text)) return next;
   const patterns = [
@@ -54,7 +79,8 @@ export function roomPreferenceLabel(value = {}, language = "es") {
     fr:{sea:"vue sur la mer",exterior:"vue extérieure",interior:"vue intérieure",near_window:"près d'une fenêtre",terrace:"accès à la terrasse",balcony:"balcon"},
   }[language] || null;
   if(!words)return roomPreferenceLabel(p,"es");
-  return [p.view?words[p.view]:"",...['near_window','terrace','balcony'].filter(k=>p[k]).map(k=>words[k])].filter(Boolean).join("; ");
+  const floor = p.floor ? ({es:`${p.floor}.º piso`,en:`floor ${p.floor}`,pt:`${p.floor}.º andar`,fr:`étage ${p.floor}`})[language] : '';
+  return [p.view?words[p.view]:"",...['near_window','terrace','balcony'].filter(k=>p[k]).map(k=>words[k]),floor].filter(Boolean).join("; ");
 }
 
 export function roomFeatures(room = {}) {
@@ -66,6 +92,8 @@ export function roomFeatures(room = {}) {
   const nearWindow=windowValue===true || tags.some(t=>/^(?:cerca_ventana|near_window|cerca de (?:una |la )?ventana)$/.test(t)) ? true
     : windowValue===false || tags.includes("sin_ventana") ? false : null;
   return {
+    floor: Number.isInteger(Number(room.floor_number)) && Number(room.floor_number) >= 1 && Number(room.floor_number) <= 20
+      ? Number(room.floor_number) : floorFromText(room.floor_label),
     view: /\bmar\b|sea|ocean/.test(view)?"sea":/interior|interna|courtyard/.test(view)?"interior":/calle|exterior|street|avenida/.test(view)?"exterior":null,
     near_window:nearWindow,
     terrace:/terraza|terrace|terrasse|terraco/.test(view) || tags.some(t=>/terraza|terrace/.test(t)),
@@ -75,6 +103,7 @@ export function roomFeatures(room = {}) {
 
 export function roomPreferenceMatch(room, preferences, { allowUnverifiedWindow = false, windowVerifiedRoomId = null } = {}) {
   const p=normalizeRoomPreferences(preferences), f=roomFeatures(room);
+  if(p.floor && f.floor !== p.floor)return false;
   if(p.view && !(f.view===p.view || p.view==="exterior" && f.view==="sea"))return false;
   if(p.terrace&&!f.terrace || p.balcony&&!f.balcony)return false;
   if(p.near_window && f.near_window!==true && !(f.near_window===null &&

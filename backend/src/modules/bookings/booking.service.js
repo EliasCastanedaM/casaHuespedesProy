@@ -59,6 +59,8 @@ async function getRoomForBooking(roomId, db = pool) {
       r.name,
       r.room_number,
       r.view_type,
+      r.floor_number,
+      r.floor_label,
       r.amenities,
       r.capacity,
       r.price_per_night,

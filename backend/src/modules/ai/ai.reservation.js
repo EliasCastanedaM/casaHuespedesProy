@@ -1,3 +1,4 @@
+import { MAX_REQUEST_GUESTS, collectCommercialRequests, commercialReviewOffer } from "./ai.commercial-requests.js";
 import { childAgeAnswer } from "./ai.child-age-answer.js";
 import { reservationOfferQuestion, reservationInterestReply } from "./ai.reservation-consent.js";
 import { guestComposition, categoryBedPlan, minimumRequiredBedPlaces, CHILD_POLICY_VERSION, CHILD_NIGHTLY_SUPPLEMENT } from '../rooms/guestComposition.js';
@@ -133,13 +134,14 @@ const NUMBER_WORDS = Object.freeze({
   veintiuno: 21, veintiun: 21, veintiuna: 21,
   veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25,
   veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29,
-  treinta: 30
+  treinta: 30, cuarenta: 40, forty: 40, quarante: 40, quarenta: 40,
+  ...Object.fromEntries([1,2,3,4,5,6,7,8,9].map((n,i) => ["treinta y "+["uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve"][i],30+n]))
 });
 
 const COUNT_WORD_PATTERN = Object.keys(NUMBER_WORDS)
   .sort((a, b) => b.length - a.length)
   .join("|");
-const COUNT_TOKEN_PATTERN = "(?:\\d{1,2}|" + COUNT_WORD_PATTERN + ")";
+const COUNT_TOKEN_PATTERN = "(?:\\d{1,3}|" + COUNT_WORD_PATTERN + ")";
 const ADULT_WORDS = "adultos?|adults?|adultes?";
 const CHILD_WORDS = "nin[oa]s?|ninos?|children|kids?|criancas?|enfants?|filhos?";
 const TOTAL_WORDS = "personas?|huespedes?|guests?|people|pessoas?|hospedes?";
@@ -148,7 +150,7 @@ const PET_WORDS = "mascotas?|perros?|gatos?|pets?|dogs?|cats?|cachorros?|animais
 function parseCountToken(value) {
   const token = normalize(value);
   if (Object.hasOwn(NUMBER_WORDS, token)) return NUMBER_WORDS[token];
-  if (/^\d{1,2}$/.test(token)) return Number(token);
+  if (/^\d{1,3}$/.test(token) && Number(token) <= MAX_REQUEST_GUESTS) return Number(token);
   return null;
 }
 
@@ -386,7 +388,12 @@ function collect(message, previous = {}, now = new Date(), understanding = null)
     if (explicit && !next.check_in && (!next.check_out || explicit < next.check_out)) next.check_in = explicit;
     if (next.check_in && (understanding.fields.check_in || explicit) || understanding.fields.check_out) delete next.dates_need_confirmation;
     if (next.room_preferences) next.preferences = roomPreferenceLabel(next.room_preferences);
-    return next;
+    // Literal preferences remain available when the interpreter omits a clear
+    // floor or the guest removes a preference. Informational turns never enter here.
+    next.room_preferences = collectRoomPreferences(message, next.room_preferences);
+    if (Object.keys(next.room_preferences).length || previous.room_preferences) next.preferences = roomPreferenceLabel(next.room_preferences);
+    else delete next.room_preferences;
+    return collectCommercialRequests(message, next);
   }
   const text = normalize(message);
   const next = { ...previous };
@@ -442,7 +449,7 @@ function collect(message, previous = {}, now = new Date(), understanding = null)
     (previous.awaiting !== "ages" && /^(?:somos|seremos|we are|nous sommes)\s/.test(text) ? parseStandaloneCount(text) : null);
   const pets = namedCount(text, PET_WORDS);
   if (adults !== null) {
-    next.adults = Math.min(adults + additionalAdultRelativeCount(text), 30);
+    next.adults = adults + additionalAdultRelativeCount(text);
   }
   if (children !== null) next.children = children;
   if (total !== null) {
@@ -506,7 +513,7 @@ function collect(message, previous = {}, now = new Date(), understanding = null)
     const preference = paymentChoice(message);
     if (preference) next.preferred_payment_method = preference;
   }
-  return next;
+  return collectCommercialRequests(message, next);
 }
 
 function containsStructuredBookingAnswer(message, state = {}, now = new Date()) {
@@ -529,7 +536,7 @@ function containsStructuredBookingAnswer(message, state = {}, now = new Date()) 
 function changedBookingFields(previous, next) {
   const keys = [
     "check_in", "check_out", "adults", "children", "child_ages",
-    "total_guests", "young_children_share_bed", "pets", "category_slug", "room_quantity", "preferences", "room_preferences", "bed_preference", "max_nightly_budget", "preferred_payment_method",
+    "total_guests", "young_children_share_bed", "pets", "category_slug", "room_quantity", "preferences", "room_preferences", "bed_preference", "max_nightly_budget", "preferred_payment_method", "larger_category", "special_rate_requested", "group_distribution", "group_pricing_basis",
   ];
   return keys.filter((key) =>
     next[key] !== undefined &&
@@ -663,6 +670,11 @@ function missingQuestion(data, l) {
   if (data.children == null) return dictionary.children;
   if (data.children > 0 && (!Array.isArray(data.child_ages) || data.child_ages.length !== data.children)) return dictionary.ages;
   if (data.pets == null) return dictionary.pets;
+  if (Number(data.total_guests) >= 8 && !data.group_distribution) return ({
+    en:"How would you like to split the group between rooms? You can also say you have no preference.",
+    pt:"Como preferem dividir o grupo entre os quartos? Também podem dizer que não têm preferência.",
+    fr:"Comment souhaitez-vous répartir le groupe entre les chambres ? Vous pouvez aussi dire que vous n'avez pas de préférence.",
+  })[l] || "¿Cómo prefieren distribuirse entre las habitaciones? También puedes indicar que no tienen preferencia.";
   return null;
 }
 
@@ -712,6 +724,9 @@ export function formatGlobalHandoffSummary(data = {}) {
     "Categoría sugerida: " + recommendation,
     "Capacidad máxima de una habitación: " + v(data.max_single_room_capacity),
     "Preferencias: " + v(data.preferences),
+    ...(data.larger_category ? ["Solicita categoría de mayor capacidad para tener más espacio; medidas físicas no confirmadas."] : []),
+    ...(data.special_rate_requested ? ["Precio especial solicitado: pendiente de aprobación, sin descuento autorizado."] : []),
+    ...(Number(data.total_guests) >= 8 ? ["Distribución solicitada: " + v(data.group_distribution), "Modalidad de cotización solicitada: " + ({per_person:"por persona",per_category:"por categoría"}[data.group_pricing_basis] || "a definir con el equipo")] : []),
     ...(data.pricing_quote?.internal_assignment ? ["Asignación interna sugerida: " + data.pricing_quote.internal_assignment.room_number, "Ventana pendiente de verificación: " + (data.pricing_quote.window_verification_required ? "sí" : "no")] : []),
     Number(data.total_guests || 0) >= 8
       ? "ATENCIÓN: grupo de 8 o más; tarifa especial y distribución de varias habitaciones a cargo del equipo."
@@ -1075,7 +1090,7 @@ function handleReservationTurn({
   const dictionary = labels[language] || labels.es;
   const interpretedPlanning = ["details", "correction"].includes(understanding?.intent) &&
     ["check_in", "check_out", "adults", "children", "total_guests", "category_slug", "room_quantity"].some(key => understanding.fields?.[key] !== undefined);
-  const intent = reservationIntent(text) || isRoomRecommendationInquiry(message) || pricingIntent || understanding?.intent === "new_request" || interpretedPlanning;
+  const intent = reservationIntent(text) || isRoomRecommendationInquiry(message) || pricingIntent || understanding?.intent === "new_request" || interpretedPlanning || collectCommercialRequests(message).larger_category || collectCommercialRequests(message).special_rate_requested;
   if (isAssistantMenuRequest(message)) {
     return { handled: true, reply: dictionary.menu, mode: "global_reservation_menu", context };
   }
@@ -1104,8 +1119,12 @@ function handleReservationTurn({
         updated.state = "collecting";
         updated.awaiting = updated.dates_need_confirmation || !updated.check_in || !updated.check_out ? "dates"
           : updated.adults == null ? "guests" : updated.children == null ? "children"
-          : updated.children > 0 && (!updated.child_ages || updated.child_ages.length !== updated.children) ? "ages" : "pets";
+          : updated.children > 0 && (!updated.child_ages || updated.child_ages.length !== updated.children) ? "ages" : updated.pets == null ? "pets" : "group_distribution";
         return { handled: true, context: { ...context, whatsapp_mvp: updated }, reply: question, mode: "global_reservation_collecting" };
+      }
+      if (Number(updated.total_guests) >= 8 || updated.special_rate_requested) {
+        updated.state="collecting";
+        return handleReservationTurn({message,context:{...context,whatsapp_mvp:updated},now,externalUserId,channel,categories,pricingIntent:true,understanding});
       }
       return { handled: true, action: "calculate_quote", cheaper,
         explicitCategory: Boolean(choice) || changed.includes("category_slug"),
@@ -1350,8 +1369,19 @@ function handleReservationTurn({
       : data.adults == null ? "guests"
       : data.children == null ? "children"
       : data.children > 0 && (!Array.isArray(data.child_ages) || data.child_ages.length !== data.children) ? "ages"
-      : "pets";
+      : data.pets == null ? "pets" : "group_distribution";
     return { handled: true, context: nextContext, reply: question, mode: "global_reservation_collecting" };
+  }
+
+  if (Number(data.total_guests) >= 8 || data.special_rate_requested) {
+    data.state = "quoted";
+    data.category_selection_pending = false;
+    data.reservation_offer = {version:1,requires_quote:false};
+    delete data.pending_quote_choice;
+    delete data.pricing_quote; delete data.quote_options; delete data.staff_confirmation;
+    delete data.guest_reservation_consent;
+    return {handled:true,context:nextContext,mode:"commercial_review_offer",
+      reply:commercialReviewOffer(data,language)+"\n\n"+reservationOfferQuestion(language,Number(data.total_guests)>=8)};
   }
 
   if (Number(data.room_quantity) > 1) return {

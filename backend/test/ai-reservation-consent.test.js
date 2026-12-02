@@ -112,10 +112,13 @@ test('una oferta antigua sin pregunta vigente no autoriza revisión por contexto
   assert.equal(next.action,'request_staff_review');
 });
 test('varias habitaciones también esperan aceptación explícita',()=>{
-  const first=handleGlobalReservationTurn({message:'Quiero reservar del 20/11/2026 al 22/11/2026 para 8 adultos sin niños ni mascotas',categories,now});
-  assert.equal(first.mode,'reservation_offer');
+  const collecting=handleGlobalReservationTurn({message:'Quiero reservar del 20/11/2026 al 22/11/2026 para 8 adultos sin niños ni mascotas',categories,now});
+  assert.equal(collecting.context.whatsapp_mvp.awaiting,'group_distribution');
+  assert.equal(collecting.context.whatsapp_mvp.guest_reservation_consent,undefined);
+  const first=handleGlobalReservationTurn({message:'Sin preferencia',context:collecting.context,categories,now});
+  assert.equal(first.mode,'commercial_review_offer');
   assert.equal(first.context.whatsapp_mvp.state,'quoted');
-  assert.match(first.reply,/varias habitaciones/);
+  assert.match(first.reply,/distribución y cotización/);
   const next=handleGlobalReservationTurn({message:'Sí quiero',context:first.context,categories,now});
   assert.equal(next.action,'request_staff_review');
 });
