@@ -34,6 +34,11 @@ const menuItems = [
     icon: "📨",
   },
   {
+    label: "Coexistencia WhatsApp",
+    path: "/admin/coexistencia-whatsapp",
+    icon: "📱",
+  },
+  {
     label: "Habitaciones",
     path: "/admin/habitaciones",
     icon: "🛏️",

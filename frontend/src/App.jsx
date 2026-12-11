@@ -33,6 +33,7 @@ import RoomsAdmin from "./pages/admin/RoomsAdmin";
 import GalleryAdmin from "./pages/admin/GalleryAdmin";
 import MessagesAdmin from "./pages/admin/MessagesAdmin";
 import CommercialAdmin from "./pages/admin/CommercialAdmin";
+import WhatsAppCoexistenceAdmin from "./pages/admin/WhatsAppCoexistenceAdmin";
 
 export default function App() {
   return (
@@ -75,8 +76,7 @@ export default function App() {
             <Route path="reservas" element={<BookingsAdmin />} />
             <Route path="consultas" element={<InquiriesAdmin />} />
             <Route path="mensajes" element={<MessagesAdmin />} />
-            {/* Coexistencia pendiente de aprobación de Meta. Sin configuración en el panel. */}
-            <Route path="coexistencia-whatsapp" element={<Navigate to="/admin/mensajes" replace />} />
+            <Route path="coexistencia-whatsapp" element={<WhatsAppCoexistenceAdmin />} />
             <Route path="calendario" element={<OperationsCalendar />} />
             <Route path="horarios" element={<ScheduleAdmin />} />
             <Route path="reglas-comerciales" element={<CommercialAdmin />} />
