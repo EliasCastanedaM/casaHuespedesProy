@@ -1,3 +1,4 @@
+import { interestTurn, addInterestInvitation } from "../availabilityInterest/interest.service.js";
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
 import crypto from "node:crypto";
@@ -1647,6 +1648,20 @@ export async function processMetaMessage(message, overrides = {}) {
       return { status: "handoff_active" };
     }
 
+    // Explicit availability consent is separate from generic human assistance.
+    if (!mockedPersistence && incomingId) {
+      const interest = await interestTurn(message,incomingId,dependencies.db);
+      if (interest) {
+        if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
+          await dependencies.complete(message);
+          return {status:"handoff_active_after_generation"};
+        }
+        const outgoing = await dependencies.createOutgoing(message,interest.reply,"assistant",incomingId);
+        await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
+        await dependencies.complete(message);
+        return {status:"replied"};
+      }
+    }
     const humanRequested = isHumanHandoffRequest(message.text);
     const contactConfirmed = isHumanContactConfirmation(message.text);
     const continueWithAi = isContinueWithAiConfirmation(message.text);
@@ -1714,6 +1729,9 @@ export async function processMetaMessage(message, overrides = {}) {
           welcomeSentWithProcessing = firstMessage;
         },
       });
+      if (!mockedPersistence && incomingId && result.mode === "consultation_information") {
+        result.reply = await addInterestInvitation(message,incomingId,result.reply,dependencies.db);
+      }
       if (result.mode === "human_review_required") {
         // La IA puede solicitar revisión mientras el personal toma el chat
         // desde WhatsApp Business. Evitar una respuesta automática tardía y

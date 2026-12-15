@@ -20,6 +20,7 @@ import customerRoutes from "./modules/customers/customer.routes.js";
 import galleryRoutes from "./modules/gallery/gallery.routes.js";
 import inquiryRoutes from "./modules/inquiries/inquiry.routes.js";
 import metaRoutes from "./modules/meta/meta.routes.js";
+import interestRoutes from "./modules/availabilityInterest/interest.routes.js";
 import roomRoutes from "./modules/rooms/room.routes.js";
 import serviceRoutes from "./modules/services/service.routes.js";
 import commercialRoutes from "./modules/commercial/commercial.routes.js";
@@ -91,6 +92,7 @@ app.get("/api/health", (_req, res) => {
 
 // Meta puede entregar ráfagas y reintentos; no usa el limitador genérico.
 app.use("/api/meta", metaRoutes);
+app.use("/api/admin/availability-interests", apiLimiter, interestRoutes);
 
 app.use("/api/auth", apiLimiter, authRoutes);
 app.use("/api/ai", aiLimiter, aiRoutes);

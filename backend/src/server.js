@@ -1,3 +1,4 @@
+import { processInterestEmails } from "./modules/availabilityInterest/interest.service.js";
 // Importamos la aplicación principal de Express
 import app from "./app.js";
 
@@ -18,6 +19,13 @@ import { processNextQaRun } from './modules/ai/ai.qa-worker.js';
 const PORT = process.env.PORT || env.port || 4000;
 const META_RECOVERY_INTERVAL_MS = 60_000;
 let recoveryRunning = false;
+let interestEmailRunning=false;
+async function recoverInterestEmails(){
+  if(interestEmailRunning)return;
+  interestEmailRunning=true;
+  try{await processInterestEmails();}catch(error){console.error("Error en solicitudes de disponibilidad:",error?.code||error?.name||"unknown");}
+  finally{interestEmailRunning=false;}
+}
 let bookingAlertRecoveryRunning = false;
 let templateReviewRunning = false;
 
@@ -75,6 +83,7 @@ const server = app.listen(PORT, async () => {
     console.log("Conexión a la base de datos verificada correctamente.");
     await recoverMetaMessages();
     await recoverBookingAlerts();
+    void recoverInterestEmails();
     await recoverTemplateReview();
     void processNextQaRun();
   } else {
@@ -87,6 +96,7 @@ const server = app.listen(PORT, async () => {
 const recoveryTimer = setInterval(() => {
   void recoverMetaMessages();
   void recoverBookingAlerts();
+  void recoverInterestEmails();
   void recoverTemplateReview();
   void processNextQaRun();
 }, META_RECOVERY_INTERVAL_MS);
