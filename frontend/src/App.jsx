@@ -9,6 +9,7 @@ import AdminLayout from "./layouts/AdminLayout";
 import ScheduleAdmin from "./pages/admin/ScheduleAdmin";
 import OperationsCalendar from "./pages/admin/OperationsCalendar";
 import InquiriesAdmin from "./pages/admin/InquiriesAdmin";
+import AvailabilityInterestsAdmin from "./pages/admin/AvailabilityInterestsAdmin";
 import Home from "./pages/public/Home";
 import Rooms from "./pages/public/Rooms";
 import Booking from "./pages/public/Booking";
@@ -75,6 +76,7 @@ export default function App() {
             <Route path="seguridad" element={<SecurityAdmin />} />
             <Route path="reservas" element={<BookingsAdmin />} />
             <Route path="consultas" element={<InquiriesAdmin />} />
+            <Route path="solicitudes-disponibilidad" element={<AvailabilityInterestsAdmin />} />
             <Route path="mensajes" element={<MessagesAdmin />} />
             <Route path="coexistencia-whatsapp" element={<WhatsAppCoexistenceAdmin />} />
             <Route path="calendario" element={<OperationsCalendar />} />
