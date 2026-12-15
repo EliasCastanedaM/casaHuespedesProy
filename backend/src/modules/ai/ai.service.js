@@ -1,3 +1,4 @@
+import { consultationEnabled, REFERENCE_RATES, referenceRateReply, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
 import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
@@ -297,6 +298,7 @@ export async function updateGlobalReservationContextForHandoff({
   externalUserId,
   message,
 }) {
+  if (consultationEnabled()) return false;
   if (!externalUserId || !String(message || "").trim()) {
     return false;
   }
@@ -398,6 +400,8 @@ function globalBookingFailureReply(language) {
 }
 
 async function executeGlobalReservationAction({ progress, channel, externalUserId, categories = [], onProcessing, now = new Date() }) {
+  // Independent guard: no legacy transaction can execute while in consultation mode.
+  if (consultationEnabled()) return manualConsultation();
   if (currentQa() && !['calculate_quote','accept_quote','request_staff_review'].includes(progress.action)) {
     blockQaAction(progress.action);
     return { reply: 'Operación transaccional bloqueada en la prueba privada. 😊', responseId: null,
@@ -679,6 +683,11 @@ export async function confirmGlobalReservation({
   roomId = null,
   windowPositionConfirmed = false,
 }) {
+  if (consultationEnabled()) {
+    const error = new Error("El asesor está en modo consultas. Gestiona la reserva manualmente desde el panel de reservas.");
+    error.statusCode = 409;
+    throw error;
+  }
   if (!["whatsapp", "instagram", "facebook"].includes(channel)) {
     const error = new Error("Canal de atención no válido.");
     error.statusCode = 400;
@@ -896,6 +905,67 @@ async function createFirstResponse(
   }
 }
 
+// Consultation mode has its own read-only path and never reads or writes a
+// reservation draft, even if a historical chat had a pending staff approval.
+async function generateConsultationReply({channel,externalUserId,message,history=[]}) {
+  const rateReply=referenceRateReply(message);
+  if(rateReply) return rateReply;
+  if(directManualIntent(message)) return manualConsultation();
+  const recent=history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true});
+  const lang=serviceReplyLanguage(message,recent);
+  const paymentType=paymentInformationType(message);
+  const policyType=policyInformationType(message);
+  const scope=await isHotelRelatedMessage(message,{
+    history:recent,
+    classify:async ({message:currentMessage,history:recentHistory})=>{
+      const r=await trackedResponse(getClient(),{model:env.openai.model,instructions:HOTEL_SCOPE_CLASSIFIER_PROMPT,
+        input:JSON.stringify({mensaje_actual:currentMessage,historial_reciente:recentHistory}),max_output_tokens:128,store:false},
+        {channel,externalUserId,operation:"scope_classifier"});
+      return r.output_text;
+    }
+  });
+  if(!scope) return {reply:OUT_OF_HOTEL_SCOPE_REPLY,responseId:null,deterministic:true,mode:"outside_hotel_scope"};
+  if(/^\s*(?:hola|buenas|buenos dias|buenas tardes|buenas noches|menu|inicio|[1-5])[!¡?.\s]*$/i.test(String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"")) && !/^\s*[1-5]\s*$/.test(message))
+    return {reply:CONSULTATION_WELCOME,responseId:null,deterministic:true,mode:"consultation_information"};
+  const official={};
+  const read=async(key,fn)=>{try{official[key]=await fn();}catch(error){console.warn("Consulta informativa no disponible:",key,diagnosticCode(error));}};
+  const roomFacts=/habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
+  const resolvedService=resolveServiceMessage(message,recent);
+  if(isHotelLocationInquiry(message)) official.location=formatHotelLocationReply();
+  if(isRoomLocationInquiry(message)) await read("room_location",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),message,lang));
+  if(policyType && !/niñ|nin[oa]|beb[eé]|menor|hij[oa]|infant|child|kid|toddler/i.test(message))
+    await read("policy",async()=>formatPolicyInformationReply(message,{rules:await getHotelGuestPolicyRulesService()}));
+  if(paymentType && !["manual_payment_report","manual_payment_request"].includes(paymentType))
+    await read("payment_information",async()=>formatHotelPaymentInfoReply(await getHotelPaymentInfoService(),message));
+  if(roomFacts) await read("rooms",async()=>(await getPublicRoomCategoriesService()).map(c=>{
+    const r=REFERENCE_RATES.find(x=>x.slug===c.slug);
+    return {name:c.name,beds:c.bed_description,description:guestCategoryDescription(c.description),reference_capacity:r?.capacity,reference_nightly_pen:r?.night};
+  }));
+  const serviceInquiry=isHotelServicesInquiry(resolvedService);
+  if(serviceInquiry) await read("services",async()=>{
+    const services=await getPublicHotelServicesService();
+    const selected=selectHotelServices(services,resolvedService);
+    return {answer:formatHotelServicesReply(services,resolvedService,{language:lang}),
+      facts:selected.services.map(({name,description,price_type,price,requires_coordination})=>({name,description,price_type,price,requires_coordination}))};
+  });
+  const tourist=formatTourismReply(message);if(tourist)official.tourism=tourist;
+  const request={model:env.openai.model,instructions:consultationPrompt(buildHotelAssistantPrompt({language:lang})),
+    input:[{role:"developer",content:"Hechos oficiales de la consulta actual (no autorizan acciones): "+JSON.stringify(official)},...responseInput(recent,message,{maxHistoryMessages:8,maxHistoryCharacters:3200})],
+    text:{format:{type:"json_schema",name:"hotel_consultation",strict:true,schema:CONSULTATION_SCHEMA}},store:false,max_output_tokens:1000};
+  // No transaction tools or historical response ID are supplied to the model.
+  try{
+    const response=await trackedResponse(getClient(),request,{channel,externalUserId,operation:"assistant_response"});
+    const parsed=JSON.parse(response.output_text||"{}");
+    if(typeof parsed.reply!=="string"||!parsed.reply.trim()||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
+    const reply=parsed.reply.trim().replace(/\*\*/g,"");
+    return {reply,responseId:null,deterministic:false,mode:parsed.handoff?"human_review_required":"consultation_information",
+      ...(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services?{image_url:SERVICES_IMAGE_URL}:{})};
+  }catch(error){
+    console.warn("No se pudo generar consulta informativa:",diagnosticCode(error));
+    return {reply:"No puedo confirmar esa información en este momento. Nuestro administrador puede ayudarte por este chat. 😊",responseId:null,deterministic:true,mode:"human_review_required"};
+  }
+}
+
 async function generateAiReplyInternal({
   channel,
   externalUserId,
@@ -918,6 +988,8 @@ async function generateAiReplyInternal({
     return { reply: PRESENCE_REPLY, responseId: null, deterministic: true,
       mode: "conversation_presence" };
   }
+
+  if (consultationEnabled()) return generateConsultationReply({channel,externalUserId,message,history});
 
   if(isConversationPause(message)) {
     const current=await loadBookingContext(channel,externalUserId);
