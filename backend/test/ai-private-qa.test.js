@@ -41,6 +41,8 @@ test('private conversations and normal guest requests remain isolated during con
 
 test('a payment selection after staff approval cannot create a real booking in QA',async t=>{
   publicSources(t);
+  // Fixed date before the synthetic stay; otherwise this fixture expires with wall time.
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-01T12:00:00Z')});
   const qa=createQaContext();
   qa.contexts.set('instagram:qa-payment',{whatsapp_mvp:{state:'awaiting_payment_choice',
     check_in:'2026-12-12',check_out:'2026-12-13',adults:2,children:0,child_ages:[],pets:0,total_guests:2,
