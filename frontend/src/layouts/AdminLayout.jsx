@@ -29,6 +29,11 @@ const menuItems = [
     icon: "💬",
   },
   {
+    label: "Solicitudes de disponibilidad",
+    path: "/admin/solicitudes-disponibilidad",
+    icon: "📋",
+  },
+  {
     label: "Mensajes",
     path: "/admin/mensajes",
     icon: "📨",
