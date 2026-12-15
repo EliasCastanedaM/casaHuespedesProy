@@ -1,3 +1,4 @@
+import {useSearchParams} from "react-router-dom";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -102,11 +103,14 @@ function DetailRow({ label, value }) {
 }
 
 export default function MessagesAdmin() {
+  const [params] = useSearchParams();
+  const requestedChannel = CHANNELS.some(c=>c.id===params.get("channel")) ? params.get("channel") : "all";
+  const requestedContact = (params.get("contact")||"").slice(0,100);
   const [dashboard, setDashboard] = useState(INITIAL_DASHBOARD);
-  const [channel, setChannel] = useState("all");
+  const [channel, setChannel] = useState(requestedChannel);
   const [statusFilter, setStatusFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [search, setSearch] = useState(requestedContact);
+  const [debouncedSearch, setDebouncedSearch] = useState(requestedContact);
   const [conversations, setConversations] = useState([]);
   const [selectedId, setSelectedId] = useState("");
   const [messages, setMessages] = useState([]);
