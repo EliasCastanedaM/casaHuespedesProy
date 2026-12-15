@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing} from "../src/modules/availabilityInterest/interest.logic.js";
+import {interestTurn,buildInterestEmail,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
+const on={CHP_CONSULTATION_ONLY:"true",CHP_AVAILABILITY_INTEREST:"true"};
+test("both flags required",()=>{assert.equal(enabled(on),true);assert.equal(enabled({}),false);assert.equal(enabled({CHP_AVAILABILITY_INTEREST:"true"}),false);});
+test("explicit consent, not generic acknowledgement",()=>{for(const q of ["Sí, quiero","SI QUIERO!","Sí, quiero consultar la disponibilidad"])assert.equal(consent(q),true,q);for(const q of ["sí","ok","gracias","me gusta","no quiero","quiero reservar","sí quiero una pizza"])assert.equal(consent(q),false,q);assert.equal(decline("No, gracias"),true);});
+test("explicit direct request receives invitation, not booking",()=>{for(const q of ["Quiero reservar una doble","Quiero consultar disponibilidad","¿Hay una doble disponible mañana?"])assert.equal(directInterest(q),true,q);assert.equal(directInterest("¿Cuánto cuesta la doble?"),false);assert.equal(hasOffer(invitation("Quiero reservar una doble")),true);});
+test("offer appended only for grounded room information",()=>{assert.equal(hasOffer(offerForAnswer("precio de la doble","Doble - 2 Camas: S/ 160 por noche")),true);assert.equal(offerForAnswer("¿Tienen piscina?","No tenemos piscina."),"No tenemos piscina.");assert.equal(offerForAnswer("precio doble sin reservar","Doble: S/ 160"),"Doble: S/ 160");});
+test("capture literal facts without inventing dates or ages",()=>{const f=extractFacts(["Somos dos adultos y un niño de 5 años","La doble","Del 20 al 22 de diciembre","vista al mar"]);assert.equal(f.room_name,"Doble - 2 Camas");assert.equal(f.reference_rate,160);assert.match(f.dates_text,/20 al 22/);assert.match(f.guests_text,/5 años/);assert.equal(missing(f).length,0);assert.equal(missing(extractFacts(["Sí, quiero"])).length,3);});
+test("email escapes user input and links to protected request, no confirmation",()=>{const r=buildInterestEmail({id:12,channel:"whatsapp",external_user_id:"51900000000",customer_name:"<script>",reference_rate:160});assert.match(r.html,/&lt;script&gt;/);assert.doesNotMatch(r.html,/<script>/);assert.match(r.html,/solicitudes-disponibilidad\?id=12/);assert.match(r.html,/No se ha creado ni bloqueado/);});
+test("consent without delivered prior offer never writes a request",async()=>{
+ const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  const calls=[];const db={query:async(sql)=>{calls.push(sql);return {rows:[]};}};
+  const r=await interestTurn({channel:"whatsapp",externalUserId:"test",messageType:"text",text:"Sí, quiero"},42,db);
+  assert.match(r.reply,/cuál te interesa/);assert.equal(calls.some(x=>x.startsWith("INSERT")),false);
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+test("delivered offer followed by explicit consent inserts only once using conflict guard",async()=>{
+ const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  const calls=[];const db={query:async(sql,params)=>{calls.push({sql,params});if(sql.startsWith("SELECT id,author"))return {rows:[{id:40,author:"assistant",content:invitation("quiero una doble"),status:"read",created_at:new Date()}]};if(sql.startsWith("SELECT content"))return {rows:[{content:"Somos dos adultos"}]};if(sql.startsWith("INSERT"))return {rows:[{id:1}]};return {rows:[]};}};
+  const r=await interestTurn({channel:"whatsapp",externalUserId:"test",messageType:"text",text:"Sí, quiero"},42,db);
+  assert.match(r.reply,/fechas de ingreso y salida/);const insert=calls.find(x=>x.sql.startsWith("INSERT"));assert.match(insert.sql,/ON CONFLICT DO NOTHING/);assert.equal(insert.params.at(-1),"collecting");assert.equal(insert.params[4],"Doble - 2 Camas");
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+test("worker does not send while recipient verification flag is off",async()=>{
+ const saved={};for(const [k,v] of Object.entries({...on,CHP_AVAILABILITY_EMAIL_ENABLED:"false"})){saved[k]=process.env[k];process.env[k]=v;}
+ try{const calls=[];await processInterestEmails({query:async(s)=>{calls.push(s);return{rows:[]};}},async()=>{throw Error("must not send");});assert.equal(calls.length,1);assert.match(calls[0],/collect_until/);}
+ finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
