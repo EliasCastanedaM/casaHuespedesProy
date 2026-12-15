@@ -1,3 +1,4 @@
+import { consultationEnabled, CONSULTATION_WELCOME } from "./ai.consultation.js";
 import { HUMAN_ATTENTION_PHONE } from "./ai.human-assistance.js";
 
 // Reglas comerciales confirmadas: 0–4 años sin cargo con cama disponible,
@@ -43,6 +44,7 @@ export function globalAssistantReservationReply() {
 }
 
 export function globalAssistantWelcome() {
+  if (consultationEnabled()) return CONSULTATION_WELCOME;
   return [
     "¡Hola! 👋 Bienvenido a Casa Huéspedes. Puedes escribirme en el idioma que prefieras.",
     "",
