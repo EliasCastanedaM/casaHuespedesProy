@@ -3,6 +3,7 @@ import {requireAdminAuth,requireAdminRole} from "../../middlewares/authMiddlewar
 import {listInterests,setInterestStatus} from "./interest.service.js";
 const router=Router();
 router.use(requireAdminAuth,requireAdminRole);
+router.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
 const statuses=["collecting","new","in_attention","converted","closed"];
 router.get("/",async(req,res,next)=>{
  try{
