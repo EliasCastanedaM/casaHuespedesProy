@@ -1,3 +1,4 @@
+import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
 import { answerGuestRequests, REQUEST_PLAN_SCHEMA, REQUEST_PLAN_PROMPT, formatRoomComparison, isRoomComparison } from './ai.requests.js';
@@ -932,6 +933,11 @@ async function generateAiReplyInternal({
       reply: SPECIFIC_INQUIRY_REPLY, responseId: null,
       deterministic: true, mode: "specific_inquiry",
     };
+  }
+
+  if (pilotEnabled({channel, externalUserId})) {
+    const pilotReply = pilotCommercialReply(message);
+    if (pilotReply) return pilotReply;
   }
 
   // Self-contained questions about the current stay read confirmed context.
