@@ -7,7 +7,8 @@ const text=v=>String(v??"").trim().slice(0,350);
 const normalize=v=>clean(v).replace(/^[¿¡\s]+|[?!.,\s]+$/g,"");
 export const consent=v=>/^(?:si[, ]+quiero(?: consultar (?:la )?disponibilidad)?|yes[, ]+i (?:do|want to check availability))$/.test(normalize(v));
 export const decline=v=>/^(?:no(?:[, ]+gracias)?|no quiero|solo estoy consultando|solo consultaba|no por ahora)$/.test(normalize(v));
-export const directInterest=v=>/^(?:hola[, ]+)?(?:quiero|quisiera|deseo|necesito|me gustaria|puedo|podemos)\s+(?:reservar|hacer una reserva|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen))\b/.test(normalize(v)) || /^(?:hay|tienen|tendran)\s+(?:alguna\s+|una\s+|la\s+)?(?:habitacion(?:es)?|cuartos?|doble|triple|matrimonial|familiar|disponibilidad)\b.*\b(?:disponib\w*|hoy|manana|fecha|para|noche)/.test(normalize(v)) || /^(?:hay|tienen|quisiera saber la)\s+disponibilidad\b/.test(normalize(v));
+const rawDirectInterest=v=>/^(?:hola[, ]+)?(?:quiero|quisiera|deseo|necesito|me gustaria|puedo|podemos)\s+(?:reservar|hacer una reserva|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen))\b/.test(normalize(v)) || /^(?:hay|tienen|tendran)\s+(?:alguna\s+|una\s+|la\s+)?(?:habitacion(?:es)?|cuartos?|doble|triple|matrimonial|familiar|disponibilidad)\b.*\b(?:disponib\w*|hoy|manana|fecha|para|noche)/.test(normalize(v)) || /^(?:hay|tienen|quisiera saber la)\s+disponibilidad\b/.test(normalize(v));
+export const directInterest=v=>!/\b(?:restaurantes?|mesas?|vuelos?|pasajes?|taxis?|citas?|entradas?|tareas?|programacion)\b/.test(clean(v)) && (rawDirectInterest(v)||/^(?:tienen|hay|quisiera saber si tienen)\s+(?:disponibles?\s+)?(?:alguna\s+|una\s+|la\s+)?(?:habitacion(?:es)?|cuartos?|doble|triple|matrimonial|familiar)\b.*\b(?:disponib\w*|hoy|manana|fecha|para|noche)/.test(normalize(v))||/^(?:i (?:want|would like|need) to (?:book|reserve|check availability)|is (?:a |the )?room available|do you have (?:a |any )?rooms? available)\b/.test(normalize(v)));
 export function hasOffer(v){return String(v??"").includes(INVITE)||String(v??"").includes(INVITE_OPTIONS);}
 export function roomMatches(v){
  const t=clean(v);
@@ -44,8 +45,12 @@ export function extractFacts(messages){
    ||t.match(/\b(?:hoy|mañana|pasado mañana|este fin de semana|el próximo fin de semana|today|tomorrow)\b(?:[^.!?]{0,45}\b(?:noches?|nights?))?/iu)
    ||t.match(/\b(?:ingreso|entrada|llegada|check.in|salida|check.out)\b[^.!?]{0,110}/iu);
   if(date)facts.dates_text=text(date[0]);
-  if(/\b(?:\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nine|two|three|four)\s+(?:adultos?|personas?|ninos?|ninas?|huespedes?|menores?|hijos?|adults?|children|kids?|guests?)\b/.test(n)||/\b(?:mi pareja y yo|somos una pareja|yo y mi pareja)\b/.test(n))facts.guests_text=t;
-  if(/\b(?:vista al mar|terraza|piso|ventana|mascotas?|perros?|gatos?|camas separadas|sea view|pets?)\b/.test(n))facts.preferences_text=t;
+  const counts=[...t.matchAll(/\b(?:\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nine|two|three|four)\s+(?:adultos?|personas?|niños?|niñas?|huespedes?|huéspedes?|menores?|hijos?|adults?|children|kids?|guests?)\b/giu)].map(m=>m[0]);
+  const ages=[...t.matchAll(/\b(?:de\s+)?\d{1,2}(?:\s*(?:,|y|e)\s*\d{1,2})*\s*años\b/giu)].map(m=>m[0]);
+  if(counts.length)facts.guests_text=text([...counts,...ages].join("; "));
+  else if(/\b(?:mi pareja y yo|somos una pareja|yo y mi pareja)\b/.test(n))facts.guests_text="Una pareja (2 personas)";
+  const preferences=[...t.matchAll(/\b(?:vista al mar|terraza|(?:primer|segundo|tercer|cuarto|quinto|\d{1,2})\s+piso|ventana|(?:sin\s+)?mascotas?|(?:sin\s+)?perros?|(?:sin\s+)?gatos?|camas separadas|sea view|pets?)\b/giu)].map(m=>m[0]);
+  if(preferences.length)facts.preferences_text=text(preferences.join("; "));
  }
  return facts;
 }
