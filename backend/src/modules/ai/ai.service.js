@@ -908,9 +908,6 @@ async function createFirstResponse(
 // Consultation mode has its own read-only path and never reads or writes a
 // reservation draft, even if a historical chat had a pending staff approval.
 async function generateConsultationReply({channel,externalUserId,message,history=[]}) {
-  const rateReply=referenceRateReply(message);
-  if(rateReply) return rateReply;
-  if(directManualIntent(message)) return manualConsultation();
   const recent=history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true});
   const lang=serviceReplyLanguage(message,recent);
   const paymentType=paymentInformationType(message);
@@ -925,6 +922,10 @@ async function generateConsultationReply({channel,externalUserId,message,history
     }
   });
   if(!scope) return {reply:OUT_OF_HOTEL_SCOPE_REPLY,responseId:null,deterministic:true,mode:"outside_hotel_scope"};
+  const rateReply=referenceRateReply(message);
+  if(rateReply) return rateReply;
+  if(directManualIntent(message)) return manualConsultation();
+
   if(/^\s*(?:hola|buenas|buenos dias|buenas tardes|buenas noches|menu|inicio|[1-5])[!¡?.\s]*$/i.test(String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"")) && !/^\s*[1-5]\s*$/.test(message))
     return {reply:CONSULTATION_WELCOME,responseId:null,deterministic:true,mode:"consultation_information"};
   const official={};
