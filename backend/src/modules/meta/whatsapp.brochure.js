@@ -29,10 +29,12 @@ export function brochureDocumentPayload(recipient, config) {
     type: "document", document: { link: config.url, filename: config.filename,
       caption: "Conoce Casa Huéspedes Pimentel: habitaciones, servicios, horarios y guía turística. 🌊" }};
 }
-// Durable claim uses the existing message table. One claim per incoming reply,
-// at most one automatic brochure per 24 hours, even with concurrent webhooks.
-// Explicit requests can resend after one minute. A pending claim after a crash
-// is not retried automatically because the provider may already have accepted it.
+// A new conversation begins on the first incoming message or after 24 hours
+// without an incoming message from this guest. Unlike a rolling delivery
+// cooldown, an active conversation does not restart just because a day has
+// elapsed since its brochure was sent. Explicit requests are independent of
+// the inactivity rule; the same inbound event can never send twice.
+// An uncertain prior attempt is not replayed automatically.
 export async function claimBrochure({db, message, primaryId, config, explicit}) {
   if (!db?.connect || !primaryId) return null;
   const client = await db.connect();
@@ -41,13 +43,38 @@ export async function claimBrochure({db, message, primaryId, config, explicit}) 
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
       ["chp-brochure:" + message.externalUserId]);
     const {rows} = await client.query(
-      `SELECT id FROM meta_messages WHERE channel='whatsapp' AND external_user_id=$1
-         AND direction='outgoing' AND author='system' AND message_type='document'
-         AND (in_reply_to_message_id=$2 OR
-              created_at >= NOW() - ($3::int * INTERVAL '1 minute'))
-       LIMIT 1`,
-      [message.externalUserId, primaryId, explicit ? 1 : 1440]);
-    if (rows.length) { await client.query("COMMIT"); return null; }
+      `SELECT primary_reply.in_reply_to_message_id AS incoming_id,
+         EXISTS (
+           SELECT 1 FROM meta_messages AS previous
+           WHERE previous.channel='whatsapp'
+             AND previous.external_user_id=$1
+             AND previous.direction='incoming'
+             AND previous.id < incoming.id
+             AND COALESCE(previous.meta_timestamp, previous.created_at) >=
+                 COALESCE(incoming.meta_timestamp, incoming.created_at) - INTERVAL '24 hours'
+         ) AS continuing_conversation,
+         EXISTS (
+           SELECT 1 FROM meta_messages AS document
+           WHERE document.channel='whatsapp'
+             AND document.external_user_id=$1
+             AND document.direction='outgoing'
+             AND document.author='system'
+             AND document.message_type='document'
+             AND document.in_reply_to_message_id=$2
+         ) AS already_claimed
+       FROM meta_messages AS primary_reply
+       JOIN meta_messages AS incoming ON incoming.id=primary_reply.in_reply_to_message_id
+       WHERE primary_reply.id=$2 AND primary_reply.channel='whatsapp'
+         AND primary_reply.external_user_id=$1
+         AND primary_reply.direction='outgoing' AND primary_reply.author='assistant'
+         AND incoming.channel='whatsapp' AND incoming.external_user_id=$1
+         AND incoming.direction='incoming' AND incoming.meta_message_id=$3`,
+      [message.externalUserId, primaryId, message.messageId]);
+    const state = rows[0];
+    if (!state || state.already_claimed || (!explicit && state.continuing_conversation)) {
+      await client.query("COMMIT");
+      return null;
+    }
     const result = await client.query(
       `INSERT INTO meta_messages
          (channel,external_user_id,direction,author,message_type,content,status,
