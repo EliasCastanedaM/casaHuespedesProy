@@ -4,6 +4,7 @@ BEGIN;
 ALTER TABLE public.customers ALTER COLUMN phone DROP NOT NULL;
 ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS registration_method text;
 ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS external_reference text;
+ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS manual_request_fingerprint text;
 ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS manual_received numeric(12,2);
 ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS manual_payment_method text;
 ALTER TABLE public.bookings ADD COLUMN IF NOT EXISTS guest_composition jsonb;
