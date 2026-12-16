@@ -2,6 +2,7 @@ import { interestTurn, addInterestInvitation } from "../availabilityInterest/int
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
 import crypto from "node:crypto";
+import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
 import { pool } from "../../config/db.js";
 import {
@@ -1042,6 +1043,34 @@ async function sendWhatsApp(externalUserId, reply, inboundPhoneNumberId = "") {
   );
 }
 
+// Only use the configured sender and an actual fresh incoming WhatsApp event.
+async function deliverBrochureFollowUp(message, primaryOutgoing, dependencies, eligible) {
+  const config = brochureConfig();
+  const explicit = explicitBrochureRequest(message.text);
+  if (!config || !dependencies.db || !primaryOutgoing?.id || (!eligible && !explicit) ||
+      !validBrochureInbound(message, env.meta.whatsappPhoneNumberId)) return;
+  let outgoing;
+  try {
+    if (await dependencies.getHandoff(message.channel,message.externalUserId)) return;
+    outgoing = await claimBrochure({db: dependencies.db, message, primaryId: primaryOutgoing.id, config, explicit});
+    if (!outgoing) return;
+    if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
+      await dependencies.recordOutgoing(message,config.url,"system",null,new Error("Atención humana activa; revista no enviada"),dependencies.db,outgoing);
+      return;
+    }
+    const result = await graphPost(env.meta.whatsappPhoneNumberId + "/messages",env.meta.whatsappAccessToken,
+      brochureDocumentPayload(whatsappRecipientAddress(message.externalUserId),config));
+    if (!sentMessageId(result)) throw new Error("Meta no devolvió ID de aceptación del documento.");
+    await dependencies.recordOutgoing(message,config.url,"system",result,null,dependencies.db,outgoing);
+  } catch (error) {
+    // Do not fail or replay the primary text reply if the document fails.
+    if (outgoing) {
+      try { await dependencies.recordOutgoing(message,config.url,"system",null,new Error("No se confirmó aceptación de la revista; verificar estado antes de reenviar."),dependencies.db,outgoing); } catch {}
+    }
+    console.warn(JSON.stringify({component:"meta_webhook",event:"brochure_delivery_unconfirmed",code:cleanText(error?.code)||"unknown"}));
+  }
+}
+
 async function sendFacebook(externalUserId, reply) {
   if (!env.meta.facebookPageId) throw new Error("Falta FACEBOOK_PAGE_ID.");
   return graphPost(
@@ -1708,10 +1737,16 @@ export async function processMetaMessage(message, overrides = {}) {
     const welcome = firstMessage ? globalAssistantWelcome(message.text) : "";
 
     let reply;
+    const brochureReady = Boolean(brochureConfig()) && validBrochureInbound(message, env.meta.whatsappPhoneNumberId);
+    const brochureRequested = brochureReady && explicitBrochureRequest(message.text);
+    let brochureEligible = greetingOnly;
     let handoffActivatedByThisTurn = false;
     let welcomeSentWithProcessing = false;
     if (greetingOnly) {
       reply = welcome;
+    } else if (brochureRequested) {
+      reply = "Con gusto. Te compartimos nuestra revista informativa de Casa Huéspedes Pimentel. 🌊";
+      brochureEligible = true;
     } else {
       // Incluso en el primer mensaje, el filtro de alcance debe ejecutarse
       // antes de mostrar el catálogo: un pedido ajeno no recibe precios.
@@ -1729,6 +1764,7 @@ export async function processMetaMessage(message, overrides = {}) {
           welcomeSentWithProcessing = firstMessage;
         },
       });
+      brochureEligible = result.mode === "consultation_information";
       if (!mockedPersistence && incomingId && result.mode === "consultation_information") {
         result.reply = await addInterestInvitation(message,incomingId,result.reply,dependencies.db);
       }
@@ -1764,7 +1800,11 @@ export async function processMetaMessage(message, overrides = {}) {
       "assistant",
       incomingId
     );
-    await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
+    const delivered = await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
+    if (!mockedPersistence && !handoffActivatedByThisTurn &&
+        delivered?.meta_message_id && ["sent","delivered","read"].includes(delivered.status)) {
+      await deliverBrochureFollowUp(message, delivered, dependencies, brochureEligible);
+    }
     if(shouldSendServicesImage(message,outgoing)) {
       await deliverServicesImageFollowUp(message,outgoing,dependencies);
     }
