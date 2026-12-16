@@ -16,7 +16,19 @@ import {
 import { requireAdminAuth, requireAdminRole } from "../../middlewares/authMiddleware.js";
 
 // Creamos router de reservas
+import {createManualBooking,manualRooms} from "./manual.service.js";
 const router = Router();
+const manualEnabled=(_req,res,next)=>{
+ res.setHeader("Cache-Control","no-store");
+ if(process.env.CHP_MANUAL_BOOKINGS!=="true")return res.status(503).json({success:false,message:"Gestión de reservas todavía no habilitada."});
+ next();
+};
+router.get("/manual/rooms",requireAdminAuth,requireAdminRole,manualEnabled,async(req,res,next)=>{
+ try{res.json({success:true,data:await manualRooms(req.query)});}catch(e){next(e);}
+});
+router.post("/manual",requireAdminAuth,requireAdminRole,manualEnabled,async(req,res,next)=>{
+ try{res.status(201).json({success:true,data:await createManualBooking(req.body,req.user)});}catch(e){next(e);}
+});
 
 // Ruta pública para validar disponibilidad de una categoría
 router.post("/check-availability", checkAvailabilityController);

@@ -1,3 +1,4 @@
+import ChpGestion from "./pages/admin/ChpGestion";
 import StatisticsAdmin from "./pages/admin/StatisticsAdmin";
 import AiUsageAdmin from "./pages/admin/AiUsageAdmin";
 import ScrollToHash from "./components/ScrollToHash";
@@ -71,6 +72,7 @@ export default function App() {
         <Route path="/admin/restablecer-clave" element={<RecoverAdminPassword />} />
 
         <Route element={<ProtectedAdminRoute />}>
+          <Route path="/gestion" element={<ChpGestion />} />
           <Route path="/admin" element={<AdminLayout />}>
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="seguridad" element={<SecurityAdmin />} />
