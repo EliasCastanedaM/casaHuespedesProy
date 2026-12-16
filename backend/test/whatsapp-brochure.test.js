@@ -24,12 +24,22 @@ test("native document payload",()=>{
  assert.equal(payload.type,"document"); assert.equal(payload.document.link,config.url);
  assert.match(payload.document.filename,/\.pdf$/);
 });
-test("durable claim: duplicate suppressed, explicit cooldown different",async()=>{
- const calls=[];const client={query:async(sql,params)=>{calls.push([sql,params]);return {rows:sql.includes("SELECT id FROM")?[{id:1}]:[]}},release(){}};
- const db={connect:async()=>client};const message={externalUserId:"test-user"};
- assert.equal(await claimBrochure({db,message,primaryId:1,config,explicit:false}),null);
- assert.equal(calls.find(([sql])=>sql.includes("SELECT id FROM"))[1][2],1440);
- calls.length=0;
- assert.equal(await claimBrochure({db,message,primaryId:2,config,explicit:true}),null);
- assert.equal(calls.find(([sql])=>sql.includes("SELECT id FROM"))[1][2],1);
+test("conversation-start and explicit-request rules with durable deduplication",async()=>{
+ const config = brochureConfig({WHATSAPP_BROCHURE_ENABLED:"true",WHATSAPP_BROCHURE_URL:"https://example.org/revista.pdf"});
+ const message={externalUserId:"test-user",messageId:"wamid.test"};
+ for(const [state,explicit,expected] of [
+   [{continuing_conversation:false,already_claimed:false},false,true],
+   [{continuing_conversation:true,already_claimed:false},false,false],
+   [{continuing_conversation:true,already_claimed:false},true,true],
+   [{continuing_conversation:false,already_claimed:true},true,false],
+   [null,true,false]
+ ]) {
+   const calls=[];
+   const client={query:async(sql,params)=>{calls.push([sql,params]);return {rows:sql.includes("SELECT primary_reply")?(state?[state]:[]):sql.includes("INSERT INTO meta_messages")?[{id:42}]:[]}},release(){}};
+   const result=await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit});
+   assert.equal(Boolean(result),expected);
+   assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO meta_messages")),expected);
+   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test"]);
+   assert.ok(calls.find(([sql])=>sql.includes("INTERVAL '24 hours'")));
+ }
 });
