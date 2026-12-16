@@ -9,8 +9,8 @@ Función opt-in, independiente de reservas, precios, pagos y flujo de disponibil
 4. No es necesaria una plantilla para el envío contextual dentro de la ventana de servicio; no se envía a contactos por iniciativa del sistema. Verificar las condiciones de facturación vigentes con Meta.
 
 ## Comportamiento
-- Saludo o consulta informativa del hospedaje: respuesta de texto normal, seguida del documento nativo.
-- Un intento automático por destinatario en 24 horas; petición explícita de folleto/revista/PDF permite otro intento tras 1 minuto.
+- Saludo inicial (o consulta comercial inicial sin saludo): respuesta normal seguida del documento nativo. Nueva conversación = primer mensaje registrado del huésped o primer mensaje tras al menos 24 horas sin mensajes entrantes de ese huésped.
+- Durante una conversación activa no se repite la revista aunque el huésped vuelva a saludar o pregunte por servicios. Si pide expresamente la revista, folleto, catálogo o PDF, se envía de nuevo, incluso durante la misma conversación. Cada mensaje entrante distinto puede generar como máximo un envío; los webhooks duplicados no reenvían el archivo.
 - No enviar durante atención humana, en otro canal o cuando no se confirme emisor y antigüedad del mensaje. La recuperación sin metadatos del emisor no reenvía documentos.
 - El historial existente registra la solicitud, aceptación y estados de Meta; una aceptación no equivale a entrega.
 - No reintentar una aceptación incierta. Un fallo del PDF no repite la respuesta de texto.
