@@ -18,4 +18,6 @@ CREATE TABLE IF NOT EXISTS public.chp_booking_audit (
 ALTER TABLE public.chp_booking_audit ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.chp_booking_audit FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON SEQUENCE public.chp_booking_audit_id_seq FROM PUBLIC, anon, authenticated;
+-- External reference is scoped to a channel; no silent duplicate manual import.
+CREATE UNIQUE INDEX IF NOT EXISTS chp_booking_external_ref_unique ON public.bookings(source,external_reference) WHERE registration_method='manual' AND external_reference IS NOT NULL;
 COMMIT;
