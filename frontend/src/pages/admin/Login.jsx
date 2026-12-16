@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { loginAdmin } from "../../services/api";
 import { setAdminSession } from "../../services/adminSession.js";
 
 export default function Login() {
   const navigate = useNavigate();
+  const location=useLocation();
 
   const [form, setForm] = useState({
     email: "admin@casahuespedespimentel.com",
@@ -34,7 +35,7 @@ export default function Login() {
 
       setAdminSession(result);
 
-      navigate("/admin/dashboard");
+      navigate(new URLSearchParams(location.search).get("next")==="gestion"?"/gestion":"/admin/dashboard");
     } catch (err) {
       console.error(err);
       setError(err.message || "No se pudo iniciar sesión.");

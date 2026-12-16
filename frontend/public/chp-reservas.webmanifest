@@ -1,0 +1,25 @@
+{
+  "id": "/gestion",
+  "name": "CHP Reservas",
+  "short_name": "Reservas",
+  "start_url": "/gestion",
+  "scope": "/gestion",
+  "display": "standalone",
+  "background_color": "#fcf8f2",
+  "theme_color": "#493326",
+  "lang": "es-PE",
+  "icons": [
+    {
+      "src": "/chp-reservas-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/img/brand/logo-casa-huespedes.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -6,3 +6,7 @@
 .chp-gestion button,.chp-actions a{display:block;width:100%;min-height:56px;padding:14px;border-radius:8px;background:#493326;color:white;font-weight:600;margin:12px 0;text-align:center}
 .chp-gestion button:disabled{opacity:.55}.chp-gestion a:focus-visible,.chp-gestion button:focus-visible,.chp-gestion input:focus-visible,.chp-gestion select:focus-visible{outline:3px solid #075985;outline-offset:3px}
 .chp-gestion .chp-error{color:#8a1f11;font-weight:700}.chp-gestion header a{text-decoration:underline}
+
+.chp-gestion{max-width:1000px}.chp-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.chp-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.chp-room{border:1px solid #c6b4a6;border-radius:10px;background:white;padding:16px;margin:8px 0;overflow-wrap:anywhere}.chp-room h3{font-size:21px;font-weight:700}.chp-room.available{background:#e9f4e9}.chp-room.unavailable{background:#fce9e4}.chp-actions button{font-size:23px;text-align:left;padding:20px}.chp-actions small{display:block;font-size:17px;font-weight:400}.chp-gestion .chp-check input{display:inline-block;width:24px;height:24px;min-height:24px;vertical-align:middle;margin-right:10px}.chp-gestion .chp-check{padding:8px 0}.chp-gestion fieldset{min-width:0;border:0;padding:0}.chp-gestion a{text-decoration:underline}.chp-gestion header button{width:auto}.chp-gestion [role=alert]{color:#8a1f11}
+@media(min-width:700px){.chp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){.chp-row{grid-template-columns:1fr}}

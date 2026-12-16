@@ -190,7 +190,7 @@ export default function SeoManager() {
     const pathname = normalizePath(location.pathname);
     const metadata = getMetadata(pathname);
     const shouldNoIndex =
-      pathname.startsWith("/admin") ||
+      pathname.startsWith("/admin") || pathname.startsWith("/gestion") ||
       pathname === "/pago-resultado";
 
     const canonicalPath = pathname === "/" ? "" : pathname;
