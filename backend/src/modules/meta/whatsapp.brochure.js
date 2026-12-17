@@ -30,7 +30,7 @@ export function brochureDocumentPayload(recipient, config) {
       caption: "Conoce Casa Huéspedes Pimentel: habitaciones, servicios, horarios y guía turística. 🌊" }};
 }
 // A direct inquiry starts a new session after 24 hours of inactivity.
-// A new greeting starts a session after 3 hours or on a new Lima calendar day.
+// Each distinct standalone greeting that gets a welcome also gets the brochure, regardless of elapsed time.
 // Explicit requests are independent; the same inbound event cannot send twice.
 // An uncertain prior attempt is not replayed automatically.
 export async function claimBrochure({db, message, primaryId, config, explicit, greeting = false}) {
@@ -49,11 +49,7 @@ export async function claimBrochure({db, message, primaryId, config, explicit, g
              AND previous.direction='incoming'
              AND previous.id < incoming.id
              AND COALESCE(previous.meta_timestamp, previous.created_at) >
-                 COALESCE(incoming.meta_timestamp, incoming.created_at) -
-                   CASE WHEN $4::boolean THEN INTERVAL '3 hours' ELSE INTERVAL '24 hours' END
-             AND (NOT $4::boolean OR
-               (COALESCE(previous.meta_timestamp, previous.created_at) AT TIME ZONE 'America/Lima')::date =
-               (COALESCE(incoming.meta_timestamp, incoming.created_at) AT TIME ZONE 'America/Lima')::date)
+                 COALESCE(incoming.meta_timestamp, incoming.created_at) - INTERVAL '24 hours'
          ) AS continuing_conversation,
          EXISTS (
            SELECT 1 FROM meta_messages AS document
@@ -71,9 +67,9 @@ export async function claimBrochure({db, message, primaryId, config, explicit, g
          AND primary_reply.direction='outgoing' AND primary_reply.author='assistant'
          AND incoming.channel='whatsapp' AND incoming.external_user_id=$1
          AND incoming.direction='incoming' AND incoming.meta_message_id=$3`,
-      [message.externalUserId, primaryId, message.messageId, greeting]);
+      [message.externalUserId, primaryId, message.messageId]);
     const state = rows[0];
-    if (!state || state.already_claimed || (!explicit && state.continuing_conversation)) {
+    if (!state || state.already_claimed || (!explicit && !greeting && state.continuing_conversation)) {
       await client.query("COMMIT");
       return null;
     }
