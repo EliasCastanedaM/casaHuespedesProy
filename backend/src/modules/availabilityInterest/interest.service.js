@@ -1,50 +1,75 @@
 import {pool} from "../../config/db.js";
 import {env} from "../../config/env.js";
-import {enabled,consent,decline,directInterest,hasOffer,roomMatches,invitation,extractFacts,missing,ASK_PREFIX,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
+import {enabled,consent,decline,directInterest,hasOffer,extractFacts,missing,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
 const channelOK=c=>["whatsapp","instagram","facebook"].includes(c);
 const openSQL="status IN ('collecting','new','in_attention')";
+const PREPARE="Para preparar su solicitud, indíqueme ";
+const SUMMARY="Resumen de su solicitud:";
+const hasQuestion=v=>/[¿?]|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b|\b(?:cu[aá]nto|precio|tarifa|costo|incluye)\b/i.test(String(v??"").trim());
+async function recentFacts(message,incomingId,db,includeCurrent=true){
+ const rows=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND notify_status=\'sent\'),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 15",[message.channel,message.externalUserId,incomingId])).rows.reverse();
+ let recent=[];
+ for(const row of rows){const t=String(row.content??"").trim();if(/^(?:hola|buenas(?: tardes| noches)?|buenos d[ií]as|hello|hi)[!?.\s]*$/i.test(t))recent=[];else recent.push(t);}
+ if(includeCurrent)recent.push(message.text);
+ return extractFacts(recent);
+}
+async function previousTurn(message,incomingId,db){
+ return (await db.query("SELECT id,author,content,status,created_at FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND author<>'system' AND message_type='text' ORDER BY id DESC LIMIT 1",[message.channel,message.externalUserId,incomingId])).rows[0];
+}
+const delivered=prior=>prior?.author==="assistant"&&["sent","delivered","read"].includes(prior.status)&&Date.now()-Date.parse(prior.created_at)<=86400000;
+function preparedReply(facts,reply=""){
+ const base=String(reply??"").split(INVITE).join("").trim();
+ const needs=missing(facts);
+ const summary=needs.length
+   ? PREPARE+needs.join(", ")+". "+(!facts.room_name?"Si aún no ha elegido habitación, puede indicar «sin preferencia».":"")
+   : SUMMARY+"\n• Habitación: "+facts.room_name+"\n• Fechas: "+facts.dates_text+"\n• Huéspedes: "+facts.guests_text+(facts.preferences_text?"\n• Preferencias: "+facts.preferences_text:"")+"\n\n"+INVITE;
+ return [base,summary.trim()].filter(Boolean).join("\n\n");
+}
+export async function prepareInterestOffer(message,incomingId,reply="",db=pool){
+ if(!enabled()||!incomingId||!channelOK(message.channel))return reply;
+ const open=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND status IN ('new','in_attention') LIMIT 1",[message.channel,message.externalUserId])).rows.length;
+ if(open)return String(reply??"").split(INVITE).join("").trim()||REGISTERED;
+ return preparedReply(await recentFacts(message,incomingId,db),reply);
+}
 export async function interestTurn(message,incomingId,db=pool){
  if(!enabled()||!incomingId||!channelOK(message.channel)||message.messageType!=="text")return null;
  const key=[message.channel,message.externalUserId];
  const current=(await db.query("SELECT * FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" ORDER BY id DESC LIMIT 1",key)).rows[0];
  if(current){
+  if(Number(incomingId)<Number(current.consent_message_id))return {skip:true};
+  if(Number(incomingId)===Number(current.consent_message_id))return result(current.notify_status==="sent"?"Su solicitud ya fue enviada a nuestra administración. 😊":current.status==="collecting"?preparedReply(current):REGISTERED);
   if(current.status==="collecting"){
    if(decline(message.text)){
     await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
-    return result("De acuerdo. 😊 Si tienes otra consulta sobre el hospedaje, puedo ayudarte.");
+    return result("De acuerdo. 😊 Si tiene otra consulta sobre el hospedaje, puedo ayudarle.");
    }
    const facts=extractFacts([message.text]);
-   if(Object.keys(facts).length){
+   if(Object.keys(facts).length&&!hasQuestion(message.text)){
     const combined={...current,...facts};
-    const still=missing(combined);
-    await db.query("UPDATE public.availability_interests SET room_name=$2,reference_rate=$3,dates_text=$4,guests_text=$5,preferences_text=$6,status='new',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id,combined.room_name,combined.reference_rate,combined.dates_text,combined.guests_text,combined.preferences_text]);
-    return result(REGISTERED+(still.length?" Los datos faltantes podrán completarse con el administrador.":""));
+    // A legacy incomplete consent is not a definitive confirmation of the completed summary.
+    await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
+    return result(preparedReply(combined));
    }
-   if(consent(message.text))return result("Tu interés ya está registrado. "+ASK_PREFIX+missing(current).join(", ")+".");
+   if(consent(message.text))return result(preparedReply(current));
+   return null;
   }
-  if(consent(message.text)||directInterest(message.text))return result(REGISTERED);
+  if(consent(message.text))return result(current.notify_status==="sent"?"Su solicitud ya fue enviada a nuestra administración. 😊":REGISTERED);
   return null;
  }
  if(consent(message.text)){
-  const prior=(await db.query("SELECT id,author,content,status,created_at FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND author<>'system' AND message_type='text' ORDER BY id DESC LIMIT 1",[...key,incomingId])).rows[0];
-  if(!prior||prior.author!=="assistant"||!["sent","delivered","read"].includes(prior.status)||!hasOffer(prior.content)||Date.now()-Date.parse(prior.created_at)>86400000)
-    return result("Para ayudarte, dime cuál te interesa. 😊\n\n"+INVITE);
-  // Only recent guest statements from this exchange. Do not reuse a previous
-  // confirmed/closed lead or assume dates from an older stay.
-  const earlier=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 6",[...key,incomingId])).rows.reverse().map(x=>x.content);
-  let recent=[];
-  for(const t of earlier){if(/^(?:hola|buenas|hello|hi)[!?.\s]*$/i.test(String(t).trim()))recent=[];else recent.push(t);}
-  const facts=extractFacts(recent);
-  const offered=roomMatches(prior.content);
-  if(offered.length===1){facts.room_name=offered[0].name;facts.reference_rate=offered[0].night;}
-  if(offered.length>1 && facts.room_name && !offered.some(r=>r.name===facts.room_name)){delete facts.room_name;delete facts.reference_rate;}
-  const needs=missing(facts);
-  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,needs.length?"collecting":"new"]);
-  if(!inserted.rows.length)return result(REGISTERED);
-  return result(needs.length?ASK_PREFIX+needs.join(", ")+". Si no tienes algún dato, puedes indicarlo después.":REGISTERED);
+  const prior=await previousTurn(message,incomingId,db);
+  const facts=await recentFacts(message,incomingId,db,false);
+  if(!delivered(prior)||!hasOffer(prior.content)||missing(facts).length||!prior.content.includes(preparedReply(facts)))
+    return result(preparedReply(facts,"Con gusto. 😊"));
+  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
+  return result(REGISTERED);
  }
  if(decline(message.text))return null;
- if(directInterest(message.text))return result(invitation(message.text));
+ if(directInterest(message.text)&&!hasQuestion(message.text))return result(await prepareInterestOffer(message,incomingId,"Con gusto, puedo orientarle sobre su estadía. 😊",db));
+ if(!hasQuestion(message.text)&&Object.keys(extractFacts([message.text])).length){
+  const prior=await previousTurn(message,incomingId,db);
+  if(delivered(prior)&&(prior.content.includes(PREPARE)||hasOffer(prior.content)))return result(await prepareInterestOffer(message,incomingId,"",db));
+ }
  return null;
 }
 export async function addInterestInvitation(message,incomingId,reply,db=pool){
@@ -52,15 +77,34 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const key=[message.channel,message.externalUserId];
  const exists=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" LIMIT 1",key)).rows.length;
  if(exists)return reply;
- return offerForAnswer(message.text,reply);
+ const offered=offerForAnswer(message.text,reply);
+ if(hasOffer(offered)||directInterest(message.text))return prepareInterestOffer(message,incomingId,reply,db);
+ return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// The link only opens a draft in the guest's WhatsApp; no message is sent automatically.
+export function buildWhatsAppDraft(row){
+ const phone=String(row.external_user_id??"").trim();
+ if(row.channel!=="whatsapp"||!/^\+?[1-9]\d{8,14}$/.test(phone))return null;
+ const value=v=>String(v??"").replace(/\s+/g," ").trim().slice(0,350);
+ const first=value(row.customer_name).split(" ")[0];
+ const room=value(row.room_name);
+ const lines=[first?"Hola, "+first+". 😊":"Hola. 😊","Le saluda Pepe, de Casa Huéspedes Pimentel.","","Recibimos su solicitud de hospedaje."];
+ if(row.dates_text)lines.push("• Fechas: "+value(row.dates_text));
+ if(row.guests_text)lines.push("• Huéspedes: "+value(row.guests_text));
+ if(room&&!room.startsWith("Sin preferencia"))lines.push("• Habitación de interés: "+room);
+ if(row.preferences_text)lines.push("• Preferencias: "+value(row.preferences_text));
+ lines.push("",room&&!room.startsWith("Sin preferencia")?"Con gusto le ayudaré a verificar la disponibilidad y la tarifa correspondiente para su estadía.":"Con gusto le ayudaré a elegir una habitación y verificar la disponibilidad y tarifa para su estadía.","¡Gracias por contactarnos! 🌊");
+ const text=lines.join("\n");
+ return {text,url:"https://wa.me/"+phone.replace(/^\+/,"")+"?text="+encodeURIComponent(text)};
+}
 export function buildInterestEmail(row){
  const url="https://www.casahuespedespimentel.com/admin/solicitudes-disponibilidad?id="+encodeURIComponent(row.id);
- const phone=String(row.external_user_id??"").replace(/\D/g,"");
- const contact=row.channel==="whatsapp"&&/^\d{9,15}$/.test(phone)?"+"+phone:"Responder desde el panel";
+ const draft=buildWhatsAppDraft(row);
+ const phone=String(row.external_user_id??"").trim().replace(/^\+/,"");
+ const contact=draft?"+"+phone:"Responder desde el panel";
  const fields=[["Cliente",row.customer_name||"Sin nombre confirmado"],["Canal",row.channel],["Contacto",contact],["Habitación",row.room_name],["Tarifa referencial por noche",row.reference_rate?"S/ "+row.reference_rate:"Pendiente"],["Fechas indicadas por el huésped",row.dates_text],["Huéspedes",row.guests_text],["Preferencias",row.preferences_text]];
- const html="<div style='font-family:Arial;color:#2b2118;max-width:640px;margin:auto'><h1 style='color:#003647'>Nueva solicitud de disponibilidad #"+escape(row.id)+"</h1><p>Señor Pepe, un huésped confirmó expresamente su interés. No se ha creado ni bloqueado una reserva.</p><table style='width:100%;border-collapse:collapse'>"+fields.map(([k,v])=>"<tr><th style='text-align:left;padding:10px;border-bottom:1px solid #ddd'>"+escape(k)+"</th><td style='padding:10px;border-bottom:1px solid #ddd'>"+escape(v||"Pendiente")+"</td></tr>").join("")+"</table><p>Verifique las fechas, capacidad, disponibilidad y tarifa final con el huésped.</p><p><a href='"+url+"' style='display:inline-block;background:#003647;color:white;padding:12px 20px;text-decoration:none'>Abrir solicitud en el panel</a></p></div>";
+ const html="<div style='font-family:Arial;color:#2b2118;max-width:640px;margin:auto'><h1 style='color:#003647'>Nueva solicitud de disponibilidad #"+escape(row.id)+"</h1><p>Señor Pepe, un huésped confirmó expresamente su interés. No se ha creado ni bloqueado una reserva.</p><table style='width:100%;border-collapse:collapse'>"+fields.map(([k,v])=>"<tr><th style='text-align:left;padding:10px;border-bottom:1px solid #ddd'>"+escape(k)+"</th><td style='padding:10px;border-bottom:1px solid #ddd'>"+escape(v||"Pendiente")+"</td></tr>").join("")+"</table><p>Verifique las fechas, capacidad, disponibilidad y tarifa final con el huésped.</p>"+(draft?"<div style='background:#f3f8f4;border:1px solid #d5e5d8;padding:16px;border-radius:8px'><p style='font-weight:bold'>Mensaje sugerido para el huésped</p><p>"+escape(draft.text).replace(/\n/g,"<br>")+"</p><p><a href='"+escape(draft.url)+"' style='display:inline-block;background:#167944;color:white;padding:14px 20px;text-decoration:none;border-radius:6px;font-weight:bold'>Responder por WhatsApp</a></p><p style='font-size:12px;color:#52605a'>Se abrirá el chat con el mensaje listo para revisar y enviar manualmente.</p></div>":"")+"<p><a href='"+url+"' style='display:inline-block;background:#003647;color:white;padding:12px 20px;text-decoration:none'>Abrir solicitud en el panel</a></p></div>";
  return {subject:"Casa Huéspedes Pimentel | Solicitud de disponibilidad #"+row.id,html};
 }
 export async function sendInterestEmail(row,{fetchImpl=fetch,to=process.env.CHP_AVAILABILITY_EMAIL||env.hotelNotificationEmail}={}){
@@ -74,7 +118,7 @@ export async function sendInterestEmail(row,{fetchImpl=fetch,to=process.env.CHP_
 }
 export async function processInterestEmails(db=pool,send=sendInterestEmail){
  if(!enabled())return;
- await db.query("UPDATE public.availability_interests SET status='new',updated_at=now() WHERE status='collecting' AND collect_until<=now()");
+ await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE status='collecting' AND collect_until<=now()");
  if(process.env.CHP_AVAILABILITY_EMAIL_ENABLED!=="true")return;
  // A lost response may already have been accepted by Brevo; do not resend
  // automatically when delivery is uncertain. Staff can review this in the panel.
