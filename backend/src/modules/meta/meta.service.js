@@ -2,7 +2,7 @@ import { interestTurn, addInterestInvitation } from "../availabilityInterest/int
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
 import crypto from "node:crypto";
-import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure } from "./whatsapp.brochure.js";
+import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
 import { pool } from "../../config/db.js";
 import {
@@ -1052,7 +1052,7 @@ async function deliverBrochureFollowUp(message, primaryOutgoing, dependencies, e
   let outgoing;
   try {
     if (await dependencies.getHandoff(message.channel,message.externalUserId)) return;
-    outgoing = await claimBrochure({db: dependencies.db, message, primaryId: primaryOutgoing.id, config, explicit});
+    outgoing = await claimBrochure({db: dependencies.db, message, primaryId: primaryOutgoing.id, config, explicit, greeting: isOpeningGreetingOnly(message.text)});
     if (!outgoing) return;
     if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
       await dependencies.recordOutgoing(message,config.url,"system",null,new Error("Atención humana activa; revista no enviada"),dependencies.db,outgoing);
@@ -1730,8 +1730,8 @@ export async function processMetaMessage(message, overrides = {}) {
       message.messageId
     );
     const greetingOnly = isOpeningGreetingOnly(message.text);
-    // A concrete first question gets its answer directly. The approved menu
-    // belongs to greetings; photos and social links require a request.
+    // Greetings retain the approved welcome; new WhatsApp commercial sessions
+    // also receive it after scope validation. Photos and social links require a request.
     const firstMessage = greetingOnly;
 
     const welcome = firstMessage ? globalAssistantWelcome(message.text) : "";
@@ -1740,12 +1740,22 @@ export async function processMetaMessage(message, overrides = {}) {
     const brochureReady = Boolean(brochureConfig()) && validBrochureInbound(message, env.meta.whatsappPhoneNumberId);
     const brochureRequested = brochureReady && explicitBrochureRequest(message.text);
     let brochureEligible = greetingOnly;
+    let newCommercialSession = false;
+    if (!greetingOnly && brochureReady && !mockedPersistence && incomingId) {
+      try {
+        newCommercialSession = await isNewBrochureConversation(dependencies.db, message, incomingId);
+      } catch {
+        // A welcome lookup failure must not block the answer.
+        console.warn(JSON.stringify({component:"meta_webhook",event:"welcome_session_lookup_failed"}));
+      }
+    }
     let handoffActivatedByThisTurn = false;
     let welcomeSentWithProcessing = false;
     if (greetingOnly) {
       reply = welcome;
     } else if (brochureRequested) {
-      reply = "Con gusto. Te compartimos nuestra revista informativa de Casa Huéspedes Pimentel. 🌊";
+      reply = (newCommercialSession ? globalAssistantWelcome(message.text) + "\n\n" : "") +
+        "Con gusto. Te compartimos nuestra revista informativa de Casa Huéspedes Pimentel. 🌊";
       brochureEligible = true;
     } else {
       // Incluso en el primer mensaje, el filtro de alcance debe ejecutarse
@@ -1782,7 +1792,9 @@ export async function processMetaMessage(message, overrides = {}) {
       } else if (["outside_hotel_scope", "specific_inquiry"].includes(result.mode)) {
         reply = result.reply;
       } else {
-        reply = firstMessage && !welcomeSentWithProcessing ? welcome + "\n\n" + result.reply : result.reply;
+        reply = newCommercialSession && brochureEligible
+          ? globalAssistantWelcome(message.text) + "\n\n" + result.reply
+          : firstMessage && !welcomeSentWithProcessing ? welcome + "\n\n" + result.reply : result.reply;
       }
     }
 
