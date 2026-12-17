@@ -1,50 +1,72 @@
 import {pool} from "../../config/db.js";
 import {env} from "../../config/env.js";
-import {enabled,consent,decline,directInterest,hasOffer,roomMatches,invitation,extractFacts,missing,ASK_PREFIX,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
+import {enabled,consent,decline,directInterest,hasOffer,extractFacts,missing,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
 const channelOK=c=>["whatsapp","instagram","facebook"].includes(c);
 const openSQL="status IN ('collecting','new','in_attention')";
+const PREPARE="Para preparar su solicitud, indíqueme ";
+const SUMMARY="Resumen de su solicitud:";
+const hasQuestion=v=>/[¿?]|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b/i.test(String(v??"").trim());
+async function recentFacts(message,incomingId,db,includeCurrent=true){
+ const rows=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 15",[message.channel,message.externalUserId,incomingId])).rows.reverse();
+ let recent=[];
+ for(const row of rows){const t=String(row.content??"").trim();if(/^(?:hola|buenas(?: tardes| noches)?|buenos d[ií]as|hello|hi)[!?.\s]*$/i.test(t))recent=[];else recent.push(t);}
+ if(includeCurrent)recent.push(message.text);
+ return extractFacts(recent);
+}
+async function previousTurn(message,incomingId,db){
+ return (await db.query("SELECT id,author,content,status,created_at FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND author<>'system' AND message_type='text' ORDER BY id DESC LIMIT 1",[message.channel,message.externalUserId,incomingId])).rows[0];
+}
+const delivered=prior=>prior?.author==="assistant"&&["sent","delivered","read"].includes(prior.status)&&Date.now()-Date.parse(prior.created_at)<=86400000;
+function preparedReply(facts,reply=""){
+ const base=String(reply??"").split(INVITE).join("").trim();
+ const needs=missing(facts);
+ const summary=needs.length
+   ? PREPARE+needs.join(", ")+". "+(!facts.room_name?"Si aún no ha elegido habitación, puede indicar «sin preferencia».":"")
+   : SUMMARY+"\n• Habitación: "+facts.room_name+"\n• Fechas: "+facts.dates_text+"\n• Huéspedes: "+facts.guests_text+(facts.preferences_text?"\n• Preferencias: "+facts.preferences_text:"")+"\n\n"+INVITE;
+ return [base,summary.trim()].filter(Boolean).join("\n\n");
+}
+export async function prepareInterestOffer(message,incomingId,reply="",db=pool){
+ if(!enabled()||!incomingId||!channelOK(message.channel))return reply;
+ return preparedReply(await recentFacts(message,incomingId,db),reply);
+}
 export async function interestTurn(message,incomingId,db=pool){
  if(!enabled()||!incomingId||!channelOK(message.channel)||message.messageType!=="text")return null;
  const key=[message.channel,message.externalUserId];
  const current=(await db.query("SELECT * FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" ORDER BY id DESC LIMIT 1",key)).rows[0];
  if(current){
+  if(Number(incomingId)<=Number(current.consent_message_id))return {skip:true};
   if(current.status==="collecting"){
    if(decline(message.text)){
     await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
-    return result("De acuerdo. 😊 Si tienes otra consulta sobre el hospedaje, puedo ayudarte.");
+    return result("De acuerdo. 😊 Si tiene otra consulta sobre el hospedaje, puedo ayudarle.");
    }
    const facts=extractFacts([message.text]);
-   if(Object.keys(facts).length){
+   if(Object.keys(facts).length&&!hasQuestion(message.text)){
     const combined={...current,...facts};
-    const still=missing(combined);
-    await db.query("UPDATE public.availability_interests SET room_name=$2,reference_rate=$3,dates_text=$4,guests_text=$5,preferences_text=$6,status='new',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id,combined.room_name,combined.reference_rate,combined.dates_text,combined.guests_text,combined.preferences_text]);
-    return result(REGISTERED+(still.length?" Los datos faltantes podrán completarse con el administrador.":""));
+    // A legacy incomplete consent is not a definitive confirmation of the completed summary.
+    await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
+    return result(preparedReply(combined));
    }
-   if(consent(message.text))return result("Tu interés ya está registrado. "+ASK_PREFIX+missing(current).join(", ")+".");
+   if(consent(message.text))return result(preparedReply(current));
+   return null;
   }
-  if(consent(message.text)||directInterest(message.text))return result(REGISTERED);
+  if(consent(message.text))return result(current.notify_status==="sent"?"Su solicitud ya fue enviada a nuestra administración. 😊":REGISTERED);
   return null;
  }
  if(consent(message.text)){
-  const prior=(await db.query("SELECT id,author,content,status,created_at FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND author<>'system' AND message_type='text' ORDER BY id DESC LIMIT 1",[...key,incomingId])).rows[0];
-  if(!prior||prior.author!=="assistant"||!["sent","delivered","read"].includes(prior.status)||!hasOffer(prior.content)||Date.now()-Date.parse(prior.created_at)>86400000)
-    return result("Para ayudarte, dime cuál te interesa. 😊\n\n"+INVITE);
-  // Only recent guest statements from this exchange. Do not reuse a previous
-  // confirmed/closed lead or assume dates from an older stay.
-  const earlier=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 6",[...key,incomingId])).rows.reverse().map(x=>x.content);
-  let recent=[];
-  for(const t of earlier){if(/^(?:hola|buenas|hello|hi)[!?.\s]*$/i.test(String(t).trim()))recent=[];else recent.push(t);}
-  const facts=extractFacts(recent);
-  const offered=roomMatches(prior.content);
-  if(offered.length===1){facts.room_name=offered[0].name;facts.reference_rate=offered[0].night;}
-  if(offered.length>1 && facts.room_name && !offered.some(r=>r.name===facts.room_name)){delete facts.room_name;delete facts.reference_rate;}
-  const needs=missing(facts);
-  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,needs.length?"collecting":"new"]);
-  if(!inserted.rows.length)return result(REGISTERED);
-  return result(needs.length?ASK_PREFIX+needs.join(", ")+". Si no tienes algún dato, puedes indicarlo después.":REGISTERED);
+  const prior=await previousTurn(message,incomingId,db);
+  const facts=await recentFacts(message,incomingId,db,false);
+  if(!delivered(prior)||!hasOffer(prior.content)||!prior.content.includes(SUMMARY)||missing(facts).length)
+    return result(preparedReply(facts,"Con gusto. 😊"));
+  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
+  return result(REGISTERED);
  }
  if(decline(message.text))return null;
- if(directInterest(message.text))return result(invitation(message.text));
+ if(directInterest(message.text)&&!hasQuestion(message.text))return result(await prepareInterestOffer(message,incomingId,"Con gusto, puedo orientarle sobre su estadía. 😊",db));
+ if(!hasQuestion(message.text)&&Object.keys(extractFacts([message.text])).length){
+  const prior=await previousTurn(message,incomingId,db);
+  if(delivered(prior)&&(prior.content.includes(PREPARE)||hasOffer(prior.content)))return result(await prepareInterestOffer(message,incomingId,"",db));
+ }
  return null;
 }
 export async function addInterestInvitation(message,incomingId,reply,db=pool){
@@ -52,7 +74,9 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const key=[message.channel,message.externalUserId];
  const exists=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" LIMIT 1",key)).rows.length;
  if(exists)return reply;
- return offerForAnswer(message.text,reply);
+ const offered=offerForAnswer(message.text,reply);
+ if(hasOffer(offered)||directInterest(message.text))return prepareInterestOffer(message,incomingId,reply,db);
+ return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 export function buildInterestEmail(row){
@@ -74,7 +98,7 @@ export async function sendInterestEmail(row,{fetchImpl=fetch,to=process.env.CHP_
 }
 export async function processInterestEmails(db=pool,send=sendInterestEmail){
  if(!enabled())return;
- await db.query("UPDATE public.availability_interests SET status='new',updated_at=now() WHERE status='collecting' AND collect_until<=now()");
+ await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE status='collecting' AND collect_until<=now()");
  if(process.env.CHP_AVAILABILITY_EMAIL_ENABLED!=="true")return;
  // A lost response may already have been accepted by Brevo; do not resend
  // automatically when delivery is uncertain. Staff can review this in the panel.
