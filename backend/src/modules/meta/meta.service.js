@@ -1,4 +1,4 @@
-import { interestTurn, addInterestInvitation } from "../availabilityInterest/interest.service.js";
+import { interestTurn, addInterestInvitation, prepareInterestOffer } from "../availabilityInterest/interest.service.js";
 import { enabled as availabilityInterestEnabled, INVITE, hasOffer } from "../availabilityInterest/interest.logic.js";
 import { consultationEnabled } from "../ai/ai.consultation.js";
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
@@ -1593,6 +1593,19 @@ export async function sendAssistantMetaMessage(
   );
 }
 
+// An older recovered turn must never change a conversation already answered later.
+export async function supersededConsultationTurn(message,incomingId,db=pool) {
+  if(!incomingId)return false;
+  const newer=await db.query(`SELECT 1 FROM public.meta_messages i
+    JOIN public.meta_messages o ON o.in_reply_to_message_id=i.id
+      AND o.channel=i.channel AND o.external_user_id=i.external_user_id
+    WHERE i.channel=$1 AND i.external_user_id=$2 AND i.id>$3
+      AND i.direction='incoming' AND i.author='client'
+      AND o.direction='outgoing' AND o.author='assistant'
+      AND (o.meta_message_id IS NOT NULL OR o.status IN ('sent','delivered','read'))
+    LIMIT 1`,[message.channel,message.externalUserId,incomingId]);
+  return newer.rows.length>0;
+}
 export async function processMetaMessage(message, overrides = {}) {
   const mockedPersistence = overrides.claim !== undefined;
   const dependencies = {
@@ -1644,6 +1657,12 @@ export async function processMetaMessage(message, overrides = {}) {
   const incomingId = typeof claimed === "object" ? claimed.id : null;
 
   try {
+    if (incomingId && consultationEnabled() &&
+        (!mockedPersistence || overrides.supersededTurn) &&
+        await (overrides.supersededTurn ?? supersededConsultationTurn)(message,incomingId,dependencies.db)) {
+      await dependencies.complete(message);
+      return {status:"superseded_consultation_turn"};
+    }
     if (incomingId) {
       const existingOutgoing = await dependencies.findOutgoing(incomingId);
       if (existingOutgoing) {
@@ -1704,6 +1723,10 @@ export async function processMetaMessage(message, overrides = {}) {
     if (!mockedPersistence && incomingId) {
       const interest = await interestTurn(message,incomingId,dependencies.db);
       if (interest) {
+        if (interest.skip) {
+          await dependencies.complete(message);
+          return {status:"superseded_consultation_turn"};
+        }
         if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
           await dependencies.complete(message);
           return {status:"handoff_active_after_generation"};
@@ -1722,7 +1745,8 @@ export async function processMetaMessage(message, overrides = {}) {
         await dependencies.complete(message);
         return {status:"handoff_active_after_generation"};
       }
-      const outgoing = await dependencies.createOutgoing(message, INVITE, "assistant", incomingId);
+      const offer = !mockedPersistence && incomingId ? await prepareInterestOffer(message,incomingId,"",dependencies.db) : INVITE;
+      const outgoing = await dependencies.createOutgoing(message, offer, "assistant", incomingId);
       await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
       await dependencies.complete(message);
       return { status: "replied" };
@@ -1814,7 +1838,9 @@ export async function processMetaMessage(message, overrides = {}) {
       if (result.mode === "human_review_required" && consultationEnabled()) {
         // Model requests for review are not authorization to pause consultation.
         reply = result.reply;
-        if (availabilityInterestEnabled() && !hasOffer(reply)) reply += "\n\n" + INVITE;
+        if (availabilityInterestEnabled()) reply = !mockedPersistence && incomingId
+          ? await prepareInterestOffer(message,incomingId,reply,dependencies.db)
+          : (hasOffer(reply) ? reply : reply+"\n\n"+INVITE);
       } else if (result.mode === "human_review_required") {
         // La IA puede solicitar revisión mientras el personal toma el chat
         // desde WhatsApp Business. Evitar una respuesta automática tardía y
