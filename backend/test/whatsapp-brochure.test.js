@@ -39,19 +39,26 @@ test("conversation-start and explicit-request rules with durable deduplication",
    const result=await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit});
    assert.equal(Boolean(result),expected);
    assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO meta_messages")),expected);
-   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test",false]);
+   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test"]);
    assert.ok(calls.find(([sql])=>sql.includes("INTERVAL '24 hours'")));
  }
 });
 
-test("returning greeting selects 3 hours and local calendar day; direct inquiry retains 24 hours",async()=>{
- for(const greeting of [true,false]) {
-   let seen;
-   const client={query:async(sql,params)=>{if(sql.includes("SELECT primary_reply")){seen={sql,params};return {rows:[{continuing_conversation:false,already_claimed:false}]};}return {rows:sql.includes("INSERT INTO")?[{id:42}]:[]}},release(){}};
-   await claimBrochure({db:{connect:async()=>client},message:{externalUserId:"u",messageId:"m"},primaryId:1,config,explicit:false,greeting});
-   assert.equal(seen.params[3],greeting);
-   assert.match(seen.sql,/CASE WHEN \$4::boolean THEN INTERVAL '3 hours' ELSE INTERVAL '24 hours' END/);
-   assert.match(seen.sql,/AT TIME ZONE 'America\/Lima'/);
+test("every distinct greeting receives the brochure even within an active conversation",async()=>{
+ for(const [greeting,continuing,claimed,expected] of [
+   [true,true,false,true],[true,false,false,true],[true,true,true,false],
+   [false,true,false,false],[false,false,false,true]
+ ]) {
+   const client={query:async(sql,params)=>{
+     if(sql.includes("SELECT primary_reply")) {
+       assert.deepEqual(params,["u",1,"m"]);
+       assert.match(sql,/INTERVAL '24 hours'/);
+       return {rows:[{continuing_conversation:continuing,already_claimed:claimed}]};
+     }
+     return {rows:sql.includes("INSERT INTO")?[{id:42}]:[]};
+   },release(){}};
+   const result=await claimBrochure({db:{connect:async()=>client},message:{externalUserId:"u",messageId:"m"},primaryId:1,config,explicit:false,greeting});
+   assert.equal(Boolean(result),expected);
  }
 });
 test("welcome session lookup requires matching inbound and no recent messages",async()=>{
