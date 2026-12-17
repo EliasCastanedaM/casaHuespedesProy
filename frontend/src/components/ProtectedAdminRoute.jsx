@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { adminLoginPath } from "../services/adminReturn.js";
 import { getCurrentAdminSession } from "../services/api.js";
 import { clearAdminSession, getAdminToken } from "../services/adminSession.js";
 
 export default function ProtectedAdminRoute() {
+  const location = useLocation();
   const [status, setStatus] = useState("checking");
 
   useEffect(() => {
@@ -27,7 +29,7 @@ export default function ProtectedAdminRoute() {
     return () => { active = false; };
   }, []);
 
-  if (status === "unauthorized") return <Navigate to="/admin/login" replace />;
+  if (status === "unauthorized") return <Navigate to={adminLoginPath(location.pathname, location.search)} replace />;
   if (status === "checking") {
     return <main className="min-h-screen flex items-center justify-center" role="status">
       Verificando sesión segura…
