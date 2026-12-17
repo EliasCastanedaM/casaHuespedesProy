@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing,INVITE} from "../src/modules/availabilityInterest/interest.logic.js";
-import {interestTurn,buildInterestEmail,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
+import {interestTurn,prepareInterestOffer,buildInterestEmail,buildWhatsAppDraft,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
 const on={CHP_CONSULTATION_ONLY:"true",CHP_AVAILABILITY_INTEREST:"true"};
 test("both flags required",()=>{assert.equal(enabled(on),true);assert.equal(enabled({}),false);assert.equal(enabled({CHP_AVAILABILITY_INTEREST:"true"}),false);});
 test("explicit consent, not generic acknowledgement",()=>{for(const q of ["Sí, quiero","SI QUIERO!","Sí, quiero consultar la disponibilidad"])assert.equal(consent(q),true,q);for(const q of ["sí","ok","gracias","me gusta","no quiero","quiero reservar","sí quiero una pizza"])assert.equal(consent(q),false,q);assert.equal(decline("No, gracias"),true);});
@@ -14,16 +14,46 @@ test("consent without delivered prior offer never writes a request",async()=>{
  try{
   const calls=[];const db={query:async(sql)=>{calls.push(sql);return {rows:[]};}};
   const r=await interestTurn({channel:"whatsapp",externalUserId:"test",messageType:"text",text:"Sí, quiero"},42,db);
-  assert.match(r.reply,/cuál te interesa/);assert.equal(calls.some(x=>x.startsWith("INSERT")),false);
+  assert.match(r.reply,/qué habitación prefiere/);assert.equal(hasOffer(r.reply),false);assert.equal(calls.some(x=>x.startsWith("INSERT")),false);
  }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
 });
-test("delivered offer followed by explicit consent inserts only once using conflict guard",async()=>{
+test("legacy or incomplete offer never writes a request",async()=>{
  const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
  try{
-  const calls=[];const db={query:async(sql,params)=>{calls.push({sql,params});if(sql.startsWith("SELECT id,author"))return {rows:[{id:40,author:"assistant",content:invitation("quiero una doble"),status:"read",created_at:new Date()}]};if(sql.startsWith("SELECT content"))return {rows:[{content:"Somos dos adultos"}]};if(sql.startsWith("INSERT"))return {rows:[{id:1}]};return {rows:[]};}};
+  const calls=[];const db={query:async(sql,params)=>{calls.push({sql,params});if(sql.startsWith("SELECT id,author"))return {rows:[{id:40,author:"assistant",content:invitation("quiero una doble"),status:"read",created_at:new Date()}]};if(sql.startsWith("SELECT content"))return {rows:[{content:"Somos dos adultos"},{content:"La doble"}]};return {rows:[]};}};
   const r=await interestTurn({channel:"whatsapp",externalUserId:"test",messageType:"text",text:"Sí, quiero"},42,db);
-  assert.match(r.reply,/fechas de ingreso y salida/);const insert=calls.find(x=>x.sql.startsWith("INSERT"));assert.match(insert.sql,/ON CONFLICT DO NOTHING/);assert.equal(insert.params.at(-1),"collecting");assert.equal(insert.params[4],"Doble - 2 Camas");
+  assert.match(r.reply,/fechas de ingreso y salida/);assert.equal(hasOffer(r.reply),false);assert.equal(calls.some(x=>x.sql.startsWith("INSERT")),false);
  }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+test("complete delivered summary and explicit consent creates only one request",async()=>{
+ const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  const base={channel:"whatsapp",externalUserId:"test",messageType:"text"};
+  const data=[{content:"La doble"},{content:"del 28 al 30 de diciembre"},{content:"Somos dos adultos"}];
+  let offer="";const calls=[];const db={query:async(sql,params)=>{calls.push({sql,params});if(sql.startsWith("SELECT id,author"))return {rows:[{id:40,author:"assistant",content:offer,status:"read",created_at:new Date()}]};if(sql.startsWith("SELECT content"))return {rows:data.slice()};if(sql.startsWith("INSERT"))return {rows:[{id:1}]};return {rows:[]};}};
+  offer=await prepareInterestOffer({...base,text:"La doble"},40,"",db);
+  assert.match(offer,/Resumen de su solicitud/);assert.equal(hasOffer(offer),true);
+  const r=await interestTurn({...base,text:"Sí, quiero"},42,db);
+  assert.match(r.reply,/quedó registrada/);const insert=calls.find(x=>x.sql.startsWith("INSERT"));assert.ok(insert);assert.match(insert.sql,/ON CONFLICT DO NOTHING/);assert.equal(insert.params.at(-1),"new");assert.equal(insert.params[4],"Doble - 2 Camas");
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+test("old incoming message cannot mutate a consented request",async()=>{
+ const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  const calls=[];const db={query:async(sql)=>{calls.push(sql);return {rows:[{id:1,status:"collecting",consent_message_id:42}]};}};
+  const r=await interestTurn({channel:"whatsapp",externalUserId:"test",messageType:"text",text:"del 28 al 30 de diciembre"},30,db);assert.deepEqual(r,{skip:true});assert.equal(calls.length,1);
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+test("WhatsApp draft uses only a validated WhatsApp number and recorded facts",()=>{
+ const row={id:12,channel:"whatsapp",external_user_id:"51900000000",customer_name:"Elías Castañeda",room_name:"Matrimonial Ejecutiva",dates_text:"del 28 al 30 de diciembre",guests_text:"dos personas",preferences_text:"vista al mar"};
+ const draft=buildWhatsAppDraft(row);const u=new URL(draft.url);
+ assert.equal(u.origin,"https://wa.me");assert.equal(u.pathname,"/51900000000");assert.equal(u.searchParams.get("text"),draft.text);
+ assert.match(draft.text,/Hola, Elías/);assert.match(draft.text,/Matrimonial Ejecutiva/);assert.match(draft.text,/dos personas/);assert.match(draft.text,/del 28 al 30 de diciembre/);assert.match(draft.text,/vista al mar/);
+ assert.match(buildInterestEmail(row).html,/Responder por WhatsApp/);assert.match(buildInterestEmail(row).html,/https:\/\/wa.me\/51900000000\?text=/);
+ assert.equal(buildWhatsAppDraft({...row,channel:"instagram"}),null);
+ assert.equal(buildWhatsAppDraft({...row,external_user_id:"https://malicious.example/51900000000"}),null);
+ assert.doesNotMatch(buildWhatsAppDraft({...row,room_name:"Sin preferencia (por definir)"}).text,/Habitación de interés/);
+ assert.equal(hasOffer(invitation("quiero una doble")),true);
 });
 test("worker does not send while recipient verification flag is off",async()=>{
  const saved={};for(const [k,v] of Object.entries({...on,CHP_AVAILABILITY_EMAIL_ENABLED:"false"})){saved[k]=process.env[k];process.env[k]=v;}
