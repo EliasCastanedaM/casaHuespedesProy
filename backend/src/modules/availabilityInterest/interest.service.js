@@ -5,7 +5,7 @@ const channelOK=c=>["whatsapp","instagram","facebook"].includes(c);
 const openSQL="status IN ('collecting','new','in_attention')";
 const PREPARE="Para preparar su solicitud, indíqueme ";
 const SUMMARY="Resumen de su solicitud:";
-const hasQuestion=v=>/[¿?]|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b/i.test(String(v??"").trim());
+const hasQuestion=v=>/[¿?]|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b|\b(?:cu[aá]nto|precio|tarifa|costo|incluye)\b/i.test(String(v??"").trim());
 async function recentFacts(message,incomingId,db,includeCurrent=true){
  const rows=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND notify_status=\'sent\'),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 15",[message.channel,message.externalUserId,incomingId])).rows.reverse();
  let recent=[];
@@ -36,7 +36,8 @@ export async function interestTurn(message,incomingId,db=pool){
  const key=[message.channel,message.externalUserId];
  const current=(await db.query("SELECT * FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" ORDER BY id DESC LIMIT 1",key)).rows[0];
  if(current){
-  if(Number(incomingId)<=Number(current.consent_message_id))return {skip:true};
+  if(Number(incomingId)<Number(current.consent_message_id))return {skip:true};
+  if(Number(incomingId)===Number(current.consent_message_id))return result(current.notify_status==="sent"?"Su solicitud ya fue enviada a nuestra administración. 😊":current.status==="collecting"?preparedReply(current):REGISTERED);
   if(current.status==="collecting"){
    if(decline(message.text)){
     await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
