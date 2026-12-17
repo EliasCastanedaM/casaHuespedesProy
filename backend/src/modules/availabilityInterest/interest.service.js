@@ -17,6 +17,24 @@ async function previousTurn(message,incomingId,db){
  return (await db.query("SELECT id,author,content,status,created_at FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND author<>'system' AND message_type='text' ORDER BY id DESC LIMIT 1",[message.channel,message.externalUserId,incomingId])).rows[0];
 }
 const delivered=prior=>prior?.author==="assistant"&&["sent","delivered","read"].includes(prior.status)&&Date.now()-Date.parse(prior.created_at)<=86400000;
+const flowMarker=content=>String(content??"").includes(PREPARE)||hasOffer(content);
+const greeting=value=>/^(?:hola|buenas(?: tardes| noches)?|buenos d[ií]as|hello|hi)[!¡?.\s]*$/i.test(String(value??"").trim());
+async function activePreparation(message,incomingId,db){
+ // Read backwards from this turn, never from a future turn or an older session.
+ // An informational answer can intervene without cancelling preparation.
+ const rows=(await db.query(`SELECT id,author,content,status,created_at FROM public.meta_messages
+   WHERE channel=$1 AND external_user_id=$2 AND id<$3
+     AND author<>'system' AND message_type='text'
+     AND created_at>=now()-interval '30 minutes'
+     AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests
+       WHERE channel=$1 AND external_user_id=$2 AND notify_status='sent'),0)
+   ORDER BY id DESC LIMIT 20`,[message.channel,message.externalUserId,incomingId])).rows;
+ for(const turn of rows){
+   if(turn.author==="admin"||(turn.author==="client"&&(decline(turn.content)||greeting(turn.content))))return false;
+   if(delivered(turn)&&flowMarker(turn.content))return true;
+ }
+ return false;
+}
 function preparedReply(facts,reply=""){
  const base=String(reply??"").split(INVITE).join("").trim();
  const needs=missing(facts);
@@ -67,8 +85,7 @@ export async function interestTurn(message,incomingId,db=pool){
  if(decline(message.text))return null;
  if(directInterest(message.text)&&!hasQuestion(message.text))return result(await prepareInterestOffer(message,incomingId,"Con gusto, puedo orientarle sobre su estadía. 😊",db));
  if(!hasQuestion(message.text)&&Object.keys(extractFacts([message.text])).length){
-  const prior=await previousTurn(message,incomingId,db);
-  if(delivered(prior)&&(prior.content.includes(PREPARE)||hasOffer(prior.content)))return result(await prepareInterestOffer(message,incomingId,"",db));
+  if(await activePreparation(message,incomingId,db))return result(await prepareInterestOffer(message,incomingId,"",db));
  }
  return null;
 }
@@ -78,7 +95,9 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const exists=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" LIMIT 1",key)).rows.length;
  if(exists)return reply;
  const offered=offerForAnswer(message.text,reply);
- if(hasOffer(offered)||directInterest(message.text))return prepareInterestOffer(message,incomingId,reply,db);
+ if(decline(message.text)||greeting(message.text))return reply;
+ if(hasOffer(offered)||directInterest(message.text)||await activePreparation(message,incomingId,db))
+   return prepareInterestOffer(message,incomingId,reply,db);
  return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
