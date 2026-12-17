@@ -1646,3 +1646,23 @@ test("conserva la cuenta destino de eventos sociales para enviar documentos segu
    assert.equal(parseMetaWebhook(payload)[0].businessAccountId,undefined);
  }
 });
+
+test("consultation recovery completes superseded turns without generating or sending", async () => {
+ const original=process.env.CHP_CONSULTATION_ONLY;
+ process.env.CHP_CONSULTATION_ONLY="true";
+ try {
+  let completed=0;
+  const outcome=await processMetaMessage(message(),successfulDependencies({
+    claim:async()=>({id:10,processing_attempts:2}),
+    supersededTurn:async(_message,id)=>{assert.equal(id,10);return true;},
+    complete:async()=>{completed++;},
+    generateReply:async()=>{throw Error("obsolete turn must not generate");},
+    sendReply:async()=>{throw Error("obsolete turn must not send");},
+    updateHandoffContext:async()=>{throw Error("obsolete turn must not update context");},
+  }));
+  assert.equal(outcome.status,"superseded_consultation_turn");
+  assert.equal(completed,1);
+ } finally {
+  if(original===undefined)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=original;
+ }
+});
