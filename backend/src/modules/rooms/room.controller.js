@@ -1,3 +1,4 @@
+import { withWebSeasonOffer } from "./webSeasonPricing.js";
 import cloudinary from "../../config/cloudinary.js";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -72,7 +73,7 @@ export async function getPublicRoomsController(req, res, next) {
 export async function getPublicRoomCategoriesController(req, res, next) {
   try {
     const categories = await getPublicRoomCategoriesService();
-    res.json({ success: true, data: categories });
+    res.json({ success: true, data: categories.map(withWebSeasonOffer) });
   } catch (error) {
     next(error);
   }
@@ -89,7 +90,7 @@ export async function getPublicRoomCategoryBySlugController(req, res, next) {
       });
     }
 
-    return res.json({ success: true, data: category });
+    return res.json({ success: true, data: withWebSeasonOffer(category) });
   } catch (error) {
     next(error);
   }

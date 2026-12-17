@@ -1,3 +1,4 @@
+import { webStayQuote } from "../rooms/webSeasonPricing.js";
 import { guestComposition, categoryBedPlan } from '../rooms/guestComposition.js';
 import { pool } from "../../config/db.js";
 import { randomUUID } from "node:crypto";
@@ -603,10 +604,13 @@ async function createBookingTransaction(
       ? await updateCustomer(existingCustomer.id, normalized.customer, client)
       : await createCustomer(normalized.customer, client);
 
+    const basePrice = Number(room.category_price_per_night || room.price_per_night || 0);
+    const webQuote = options.webSeasonPricing === true && !staffConfirmed
+      ? webStayQuote(effectiveCategorySlug,basePrice,normalized.check_in,normalized.check_out) : null;
     const unitPrice = staffConfirmed && options.finalAmount !== undefined
       ? Math.round(Number(options.finalAmount) / Number(normalized.nights) * 100) / 100
-      : Number(room.category_price_per_night || room.price_per_night || 0);
-    const calculatedAmount = unitPrice * Number(normalized.nights);
+      : (webQuote?.price_per_night ?? basePrice);
+    const calculatedAmount = webQuote?.total_amount ?? unitPrice * Number(normalized.nights);
     const totalAmount = staffConfirmed && options.finalAmount !== undefined
       ? Number(options.finalAmount)
       : calculatedAmount;

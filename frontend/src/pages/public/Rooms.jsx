@@ -94,8 +94,7 @@ export default function Rooms() {
 
             <p className="hotel-section-description mt-4">
               Conoce las categorías, su capacidad y la cantidad de habitaciones.
-              El precio se mostrará después de consultar disponibilidad para tus
-              fechas. La asignación del número físico se realiza internamente.
+              Consulta las tarifas de temporada y selecciona tus fechas para conocer el importe exacto. La asignación del número físico se realiza internamente.
             </p>
           </div>
         </div>

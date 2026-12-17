@@ -1,3 +1,4 @@
+import { webBookingEstimate } from "../../services/webSeasonPricing";
 import "./Home.css";
 import "./Booking.css";
 
@@ -156,9 +157,8 @@ export default function Booking() {
     [formData.check_in, formData.check_out]
   );
 
-  const totalAmount = category
-    ? nights * Number(category.price_per_night || 0)
-    : 0;
+  const quote = webBookingEstimate(category, formData.check_in, formData.check_out);
+  const totalAmount = quote.total_amount;
 
   function handleChange(event) {
     const { name, value } = event.target;
@@ -550,8 +550,8 @@ export default function Booking() {
                   <strong>{formData.check_out || "Por seleccionar"}</strong>
                 </div>
                 <div className="booking-summary-row">
-                  <span>Precio por noche</span>
-                  <strong>{formatMoney(category.price_per_night)}</strong>
+                  <span>{quote.mixed_rates ? "Promedio por noche" : "Precio por noche"}</span>
+                  <strong>{formatMoney(quote.price_per_night)}</strong>
                 </div>
                 <div className="booking-summary-row">
                   <span>Noches</span>
@@ -563,6 +563,7 @@ export default function Booking() {
                 </div>
               </div>
 
+              {quote.seasonal_nights > 0 && <p className="text-sm mt-3">Desayuno e IGV incluidos en las noches de temporada. {quote.mixed_rates && "El total combina las tarifas de cada fecha."}</p>}
               <div className="booking-summary-total">
                 <div className="booking-summary-total-row">
                   <span>Total a pagar</span>

@@ -1,3 +1,4 @@
+import { seasonVisible, seasonLabel } from "../../services/webSeasonPricing";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { getRoomCategoryBySlug } from "../../services/roomService";
@@ -255,6 +256,9 @@ export default function RoomDetail() {
         quantity: Number(selectedCategory?.available_quantity || 0),
         price_per_night: Number(selectedCategory?.price_per_night || 0),
         nights: Number(response.nights || nights),
+        total_amount: selectedCategory?.total_amount,
+        mixed_rates: selectedCategory?.mixed_rates,
+        seasonal_nights: selectedCategory?.seasonal_nights,
       });
     } catch (availabilityError) {
       console.error(
@@ -316,8 +320,7 @@ export default function RoomDetail() {
     ? category.amenities
     : [];
   const totalAmount = availabilityResult?.available
-    ? Number(availabilityResult.price_per_night || 0) *
-      Number(availabilityResult.nights || 0)
+    ? Number(availabilityResult.total_amount ?? (Number(availabilityResult.price_per_night || 0) * Number(availabilityResult.nights || 0)))
     : 0;
 
   return (
@@ -605,10 +608,10 @@ export default function RoomDetail() {
                 Habitación {category.name}
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-gray-600">
-                Selecciona tus fechas. El precio se mostrará únicamente
-                después de comprobar que esta categoría tiene disponibilidad.
+                Selecciona tus fechas para comprobar disponibilidad y conocer el importe exacto.
               </p>
 
+              {seasonVisible(category.web_season_offer) && <div className="mt-4 rounded-2xl bg-[#f4eadc] p-4"><p className="font-bold">Tarifa de temporada</p><strong className="text-2xl">{formatMoney(category.web_season_offer.price_per_night)}</strong> / noche<p className="text-xs mt-1">{seasonLabel}</p><p className="text-sm font-bold mt-1">Desayuno e IGV incluidos</p></div>}
               <div className="mt-5 space-y-3 border-y border-[#eadfce] py-5 text-sm">
                 <div className="flex justify-between gap-4">
                   <span className="text-gray-500">Categoría</span>
@@ -717,7 +720,7 @@ export default function RoomDetail() {
                       <div className="mt-4 border-t border-emerald-200 pt-4">
                         <div className="flex items-center justify-between gap-4">
                           <span className="text-sm text-gray-600">
-                            Precio por noche
+                            {availabilityResult.mixed_rates ? "Promedio por noche" : "Precio por noche"}
                           </span>
                           <strong className="text-xl text-[#2b2118]">
                             {formatMoney(
@@ -735,6 +738,7 @@ export default function RoomDetail() {
                         </div>
                       </div>
 
+                      {availabilityResult.seasonal_nights > 0 && <p className="mt-3 text-xs">Desayuno e IGV incluidos en las noches de temporada. {availabilityResult.mixed_rates && "El total combina las tarifas de cada fecha."}</p>}
                       <button
                         type="button"
                         onClick={handleContinueToBooking}

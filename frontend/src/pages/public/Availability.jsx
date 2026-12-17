@@ -237,7 +237,7 @@ export default function Availability() {
                 const available = Number(category.available_quantity || 0);
                 const isSelected = category.slug === selectedCategory;
                 const price = Number(category.price_per_night || 0);
-                const total = price * Number(result.nights || 0);
+                const total = Number(category.total_amount ?? price * Number(result.nights || 0));
 
                 return (
                   <article
@@ -283,7 +283,7 @@ export default function Availability() {
                         <>
                           <div className="availability-price-box">
                             <div>
-                              <span>Precio por noche</span>
+                              <span>{category.mixed_rates ? "Promedio por noche" : "Precio por noche"}</span>
                               <strong>{formatMoney(price)}</strong>
                             </div>
                             <div>
@@ -292,6 +292,7 @@ export default function Availability() {
                             </div>
                           </div>
 
+                          {category.seasonal_nights > 0 && <p className="availability-reference-note">Tarifa de temporada con desayuno e IGV incluidos en las {category.seasonal_nights} noche(s) de temporada. {category.mixed_rates && "El total combina las tarifas según cada fecha."}</p>}
                           <p className="availability-reference-note">
                             Imagen referencial de una habitación de esta categoría.
                           </p>
