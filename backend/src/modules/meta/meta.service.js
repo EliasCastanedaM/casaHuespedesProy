@@ -1210,6 +1210,18 @@ async function sendPartWithRetry(
       lastError = error;
     }
   }
+  // Meta returned an explicit transient Graph rejection (no acceptance ID).
+  // Give WhatsApp more time to recover, never extend ambiguous network retries.
+  if(message.channel==="whatsapp" && lastError?.graphErrorCode===131000) {
+    for(const delay of [5_000,10_000]){
+      await sleep(delay);
+      try { return await send(message,part); }
+      catch(error){
+        if(error?.nonRetryable===true || error?.graphErrorCode!==131000)throw error;
+        lastError=error;
+      }
+    }
+  }
   throw lastError;
 }
 
