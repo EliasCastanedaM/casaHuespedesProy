@@ -1,3 +1,4 @@
+import { seasonVisible, seasonLabel } from "../services/webSeasonPricing";
 import { Link } from "react-router-dom";
 import "./CategoryCard.css";
 
@@ -9,6 +10,7 @@ export default function CategoryCard({ category }) {
     category.total_quantity ?? category.mapped_quantity ?? 0
   );
   const capacity = Number(category.capacity ?? 1);
+  const season = category.web_season_offer;
   const imageUrl = category.image_url || FALLBACK_IMAGE;
 
   return (
@@ -39,6 +41,16 @@ export default function CategoryCard({ category }) {
           </div>
 
           <p>{category.description}</p>
+
+          {seasonVisible(season) && (
+            <div className="mt-4 rounded-2xl border border-white/30 bg-black/40 p-4">
+              <span className="block text-xs font-bold uppercase tracking-wider text-white">Tarifa de temporada</span>
+              <strong className="text-2xl font-black">S/ {Number(season.price_per_night).toFixed(2)}</strong>
+              <span className="ml-2 text-sm">por noche</span>
+              <p className="mt-1 text-sm text-white">{seasonLabel}</p>
+              <p className="text-sm font-bold text-white">Desayuno e IGV incluidos</p>
+            </div>
+          )}
 
           <p className="category-card-note">
             Imagen referencial de una habitación de esta categoría.
