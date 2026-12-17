@@ -1,13 +1,13 @@
 import { REFERENCE_RATES, consultationEnabled } from "../ai/ai.consultation.js";
-export const INVITE="¿Te gustaría consultar la disponibilidad de esta habitación? Para continuar, escribe «Sí, quiero».";
-export const INVITE_OPTIONS="¿Te gustaría consultar la disponibilidad de alguna de estas habitaciones? Para continuar, escribe «Sí, quiero».";
+export const INVITE="¿Desea que enviemos su solicitud de hospedaje a nuestra administración para verificar la disponibilidad y coordinar su reserva?\n\nSi está de acuerdo, responda «Sí, quiero». 😊";
+export const INVITE_OPTIONS=INVITE;
 export const enabled=(config=process.env)=>consultationEnabled(config)&&config.CHP_AVAILABILITY_INTEREST==="true";
 const clean=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 const text=v=>String(v??"").trim().slice(0,350);
 const normalize=v=>clean(v).replace(/^[¿¡\s]+|[?!.,\s]+$/g,"");
 export const consent=v=>/^(?:si[, ]+quiero(?: consultar (?:la )?disponibilidad)?|yes[, ]+i (?:do|want to check availability))$/.test(normalize(v));
 export const decline=v=>/^(?:no(?:[, ]+gracias)?|no quiero|solo estoy consultando|solo consultaba|no por ahora)$/.test(normalize(v));
-const rawDirectInterest=v=>/^(?:hola[, ]+)?(?:quiero|quisiera|deseo|necesito|me gustaria|puedo|podemos)\s+(?:reservar|hacer una reserva|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen))\b/.test(normalize(v)) || /^(?:hay|tienen|tendran)\s+(?:alguna\s+|una\s+|la\s+)?(?:habitacion(?:es)?|cuartos?|doble|triple|matrimonial|familiar|disponibilidad)\b.*\b(?:disponib\w*|hoy|manana|fecha|para|noche)/.test(normalize(v)) || /^(?:hay|tienen|quisiera saber la)\s+disponibilidad\b/.test(normalize(v));
+const rawDirectInterest=v=>/^(?:hola[, ]+)?(?:quiero|quisiera|deseo|necesito|me gustaria|puedo|podemos)\s+(?:reservar|hacer una reserva|hospedarme|hospedarnos|alojarme|alojarnos|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen))\b/.test(normalize(v)) || /^(?:hay|tienen|tendran)\s+(?:alguna\s+|una\s+|la\s+)?(?:habitacion(?:es)?|cuartos?|doble|triple|matrimonial|familiar|disponibilidad)\b.*\b(?:disponib\w*|hoy|manana|fecha|para|noche)/.test(normalize(v)) || /^(?:hay|tienen|quisiera saber la)\s+disponibilidad\b/.test(normalize(v));
 export const directInterest=v=>!/\b(?:restaurantes?|mesas?|vuelos?|pasajes?|taxis?|citas?|entradas?|tareas?|programacion)\b/.test(clean(v)) && (rawDirectInterest(v)||/^(?:tienen|hay|quisiera saber si tienen)\s+(?:disponibles?\s+)?(?:alguna\s+|una\s+|la\s+)?(?:habitacion(?:es)?|cuartos?|doble|triple|matrimonial|familiar)\b.*\b(?:disponib\w*|hoy|manana|fecha|para|noche)/.test(normalize(v))||/^(?:i (?:want|would like|need) to (?:book|reserve|check availability)|is (?:a |the )?room available|do you have (?:a |any )?rooms? available)\b/.test(normalize(v)));
 export function hasOffer(v){return String(v??"").includes(INVITE)||String(v??"").includes(INVITE_OPTIONS);}
 export function roomMatches(v){
@@ -21,7 +21,7 @@ export function roomMatches(v){
 export function offerForAnswer(message,reply){
  if(hasOffer(reply)||!reply)return reply;
  const t=clean(message), a=clean(reply);
- if(!/\b(?:precios?|tarifas?|cuanto cuesta|cuanto sale|recomiend\w*|habitacion(?:es)?|matrimonial\w*|doble|triple|familiar|room|rooms)\b/.test(t))return reply;
+ if(!/\b(?:precios?|tarifas?|cuanto cuesta|cuanto sale|cuanto me costaria|cuanto costaria|recomiend\w*|habitacion(?:es)?|matrimonial\w*|doble|triple|familiar|room|rooms)\b/.test(t))return reply;
  if(!roomMatches(reply).length||!/\bs\/\s*\d+|\b(?:capacidad|adultos|personas|camas)\b/.test(a))return reply;
  if(/\b(?:no quiero reservar|sin reservar|solo consultaba|no por ahora)\b/.test(t))return reply;
  return reply+"\n\n"+(roomMatches(reply).length===1?INVITE:INVITE_OPTIONS);
@@ -56,5 +56,5 @@ export function extractFacts(messages){
 }
 export const missing=facts=>[!facts.room_name&&"qué habitación prefieres",!facts.dates_text&&"tus fechas de ingreso y salida",!facts.guests_text&&"cuántos adultos y niños viajarán (con sus edades)"].filter(Boolean);
 export const ASK_PREFIX="¡Perfecto! 😊 Para que el administrador revise tu solicitud, indícame ";
-export const REGISTERED="Gracias. 😊 Tu interés quedó registrado para que nuestro administrador revise la disponibilidad y continúe contigo por este chat. Esto no confirma una reserva.";
+export const REGISTERED="¡Gracias! 😊 Su solicitud quedó registrada para enviarla a nuestra administración. El equipo verificará la disponibilidad y coordinará los detalles por este chat. Esto no confirma una reserva.";
 export const result=reply=>({reply,mode:"consultation_information",responseId:null,deterministic:true});
