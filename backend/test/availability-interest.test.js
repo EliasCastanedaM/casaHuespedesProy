@@ -8,7 +8,7 @@ test("explicit consent, not generic acknowledgement",()=>{for(const q of ["Sí, 
 test("explicit direct request receives invitation, not booking",()=>{for(const q of ["Quiero reservar una doble","Quiero consultar disponibilidad","¿Hay una doble disponible mañana?"])assert.equal(directInterest(q),true,q);assert.equal(directInterest("¿Cuánto cuesta la doble?"),false);assert.equal(hasOffer(invitation("Quiero reservar una doble")),true);});
 test("offer appended only for grounded room information",()=>{assert.equal(hasOffer(offerForAnswer("precio de la doble","Doble - 2 Camas: S/ 160 por noche")),true);assert.equal(offerForAnswer("¿Tienen piscina?","No tenemos piscina."),"No tenemos piscina.");assert.equal(offerForAnswer("precio doble sin reservar","Doble: S/ 160"),"Doble: S/ 160");});
 test("capture literal facts without inventing dates or ages",()=>{const f=extractFacts(["Somos dos adultos y un niño de 5 años","La doble","Del 20 al 22 de diciembre","vista al mar"]);assert.equal(f.room_name,"Doble - 2 Camas");assert.equal(f.reference_rate,160);assert.match(f.dates_text,/20 al 22/);assert.match(f.guests_text,/5 años/);assert.equal(missing(f).length,0);assert.equal(missing(extractFacts(["Sí, quiero"])).length,3);});
-test("email escapes user input and links to protected request, no confirmation",()=>{const r=buildInterestEmail({id:12,channel:"whatsapp",external_user_id:"51900000000",customer_name:"<script>",reference_rate:160});assert.match(r.html,/&lt;script&gt;/);assert.doesNotMatch(r.html,/<script>/);assert.match(r.html,/solicitudes-disponibilidad\?id=12/);assert.match(r.html,/No se ha creado ni bloqueado/);});
+test("email escapes user input and links to protected request, no confirmation",()=>{const r=buildInterestEmail({id:12,channel:"whatsapp",external_user_id:"51900000000",customer_name:"<script>",reference_rate:160});assert.match(r.html,/&lt;script&gt;/);assert.doesNotMatch(r.html,/<script>/);assert.match(r.html,/https:\/\/wa.me\/51900000000\?text=/);assert.doesNotMatch(r.html,/\/admin\/mensajes/);assert.match(r.html,/No se ha creado ni bloqueado/);});
 test("consent without delivered prior offer never writes a request",async()=>{
  const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
  try{
@@ -98,4 +98,21 @@ test("availability preparation survives breakfast question and restores summary"
   messages[0].content="Hola, buenas tardes.";
   assert.equal(await activePreparation(msg,45,db),false);
  }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+
+test("interest email shows exactly one response action appropriate to the source channel",()=>{
+ const row={id:7,channel:"whatsapp",external_user_id:"51900000000",customer_name:"Ana",room_name:"Matrimonial Ejecutiva",dates_text:"28 al 30 de diciembre"};
+ const whatsapp=buildInterestEmail(row).html;
+ assert.match(whatsapp,/Responder por WhatsApp/);
+ assert.match(whatsapp,/https:\/\/wa.me\/51900000000\?text=/);
+ assert.doesNotMatch(whatsapp,/Abrir conversación en el panel administrativo/);
+ for(const channel of ["instagram","facebook"]){
+  const html=buildInterestEmail({...row,channel,external_user_id:"1234567890123456"}).html;
+  assert.ok(html.includes("/admin/mensajes?channel="+channel+"&amp;contact=1234567890123456"));
+  assert.match(html,/Abrir conversación en el panel administrativo/);
+  assert.doesNotMatch(html,/wa\.me\/|Responder por WhatsApp|Mensaje sugerido para el huésped/);
+ }
+ const fallback=buildInterestEmail({...row,external_user_id:"PE.123456789"}).html;
+ assert.match(fallback,/Abrir conversación en el panel administrativo/);
+ assert.doesNotMatch(fallback,/wa\.me\//);
 });
