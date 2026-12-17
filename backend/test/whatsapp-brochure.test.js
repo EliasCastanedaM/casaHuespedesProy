@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {brochureConfig,explicitBrochureRequest,validBrochureInbound,brochureDocumentPayload,claimBrochure,isNewBrochureConversation} from "../src/modules/meta/whatsapp.brochure.js";
+import {brochureConfig,explicitBrochureRequest,validBrochureInbound,brochureDocumentPayload,claimBrochure,isNewBrochureConversation,validSocialBrochureInbound,socialBrochurePayload} from "../src/modules/meta/whatsapp.brochure.js";
 const config=brochureConfig({WHATSAPP_BROCHURE_ENABLED:"true",WHATSAPP_BROCHURE_URL:"https://example.org/revista.pdf"});
 test("feature disabled by default; requires public HTTPS URL",()=>{
  assert.equal(brochureConfig({}),null);
@@ -39,7 +39,7 @@ test("conversation-start and explicit-request rules with durable deduplication",
    const result=await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit});
    assert.equal(Boolean(result),expected);
    assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO meta_messages")),expected);
-   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test"]);
+   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test","whatsapp"]);
    assert.ok(calls.find(([sql])=>sql.includes("INTERVAL '24 hours'")));
  }
 });
@@ -51,7 +51,7 @@ test("every distinct greeting receives the brochure even within an active conver
  ]) {
    const client={query:async(sql,params)=>{
      if(sql.includes("SELECT primary_reply")) {
-       assert.deepEqual(params,["u",1,"m"]);
+       assert.deepEqual(params,["u",1,"m","whatsapp"]);
        assert.match(sql,/INTERVAL '24 hours'/);
        return {rows:[{continuing_conversation:continuing,already_claimed:claimed}]};
      }
@@ -64,8 +64,44 @@ test("every distinct greeting receives the brochure even within an active conver
 test("welcome session lookup requires matching inbound and no recent messages",async()=>{
  const message={externalUserId:"u",messageId:"m"};
  for(const state of [true,false]) {
-   const db={query:async(sql,params)=>{assert.match(sql,/INTERVAL '24 hours'/);assert.deepEqual(params,["u",1,"m"]);return {rows:[{new_conversation:state}]};}};
+   const db={query:async(sql,params)=>{assert.match(sql,/INTERVAL '24 hours'/);assert.deepEqual(params,["u",1,"m","whatsapp"]);return {rows:[{new_conversation:state}]};}};
    assert.equal(await isNewBrochureConversation(db,message,1),state);
  }
  assert.equal(await isNewBrochureConversation(null,message,1),false);
+});
+
+test("social files use native attachments and account-bound fresh millisecond timestamps",()=>{
+ const now=Date.now();
+ for(const channel of ["instagram","facebook"]) {
+   const msg={channel,messageType:"text",externalUserId:"guest",businessAccountId:"business",timestamp:String(now)};
+   assert.equal(validSocialBrochureInbound(msg,"business",now),true);
+   assert.equal(validSocialBrochureInbound(msg,"wrong",now),false);
+   assert.equal(validSocialBrochureInbound({...msg,businessAccountId:""},"business",now),false);
+   assert.equal(validSocialBrochureInbound({...msg,timestamp:String(now-86400000)},"business",now),false);
+   assert.equal(validSocialBrochureInbound({...msg,messageType:"image"},"business",now),false);
+   const payload=socialBrochurePayload(channel,"guest",config);
+   assert.deepEqual(payload.message,{attachment:{type:"file",payload:{url:config.url}}});
+   assert.deepEqual(payload.recipient,{id:"guest"});
+   assert.equal(payload.messaging_type,channel==="facebook"?"RESPONSE":undefined);
+   const vars={WHATSAPP_BROCHURE_ENABLED:"true",WHATSAPP_BROCHURE_URL:config.url};
+   assert.ok(brochureConfig(vars,channel));
+   assert.equal(brochureConfig({...vars,[channel.toUpperCase()+"_BROCHURE_ENABLED"]:"false"},channel),null);
+ }
+});
+test("claims and session lookups remain isolated by channel",async()=>{
+ for(const channel of ["instagram","facebook"]) {
+   const message={channel,externalUserId:"same-id",messageId:"mid"};
+   const client={query:async(sql,params)=>{
+     if(sql.includes("SELECT primary_reply")){
+       assert.deepEqual(params,["same-id",1,"mid",channel]);
+       assert.ok(sql.includes("previous.channel=$4") && sql.includes("document.channel=$4"));
+       return {rows:[{continuing_conversation:true,already_claimed:false}]};
+     }
+     if(sql.includes("INSERT INTO")) {assert.equal(params[3],channel);return {rows:[{id:42}]};}
+     return {rows:[]};
+   },release(){}};
+   assert.ok(await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit:false,greeting:true}));
+   const db={query:async(sql,params)=>{assert.equal(params[3],channel);return {rows:[{new_conversation:true}]};}};
+   assert.equal(await isNewBrochureConversation(db,message,1),true);
+ }
 });
