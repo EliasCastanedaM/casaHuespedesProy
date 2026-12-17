@@ -1,0 +1,23 @@
+# Revista PDF automática (WhatsApp)
+
+Función opt-in, independiente de reservas, precios, pagos y flujo de disponibilidad. No envía documentos por Instagram/Facebook.
+
+## Publicación del archivo aprobado
+1. En esta misma rama, subir el archivo original adjunto por el responsable (13 páginas, V8) como `frontend/public/material/casa-huespedes-pimentel-revista-v8.pdf`. No sustituirlo por otro PDF.
+2. Tras desplegar el frontend, verificar que `https://casahuespedespimentel.com/material/casa-huespedes-pimentel-revista-v8.pdf` (o la URL HTTPS de producción correspondiente) devuelva 200, MIME application/pdf y el archivo correcto, sin autenticación ni HTML. Confirmar previamente con administración la diferencia de dirección 233/237 que el documento señala.
+3. En el backend de Render configurar `WHATSAPP_BROCHURE_URL` con la URL verificada. Mantener `WHATSAPP_BROCHURE_ENABLED=false` hasta completar las pruebas y aprobar activación; cambiar a true para activar. El archivo tiene aproximadamente 13.8 MB.
+4. No es necesaria una plantilla para el envío contextual dentro de la ventana de servicio; no se envía a contactos por iniciativa del sistema. Verificar las condiciones de facturación vigentes con Meta.
+
+## Comportamiento
+- Saludo inicial (o consulta comercial inicial sin saludo): respuesta normal seguida del documento nativo. Nueva conversación = primer mensaje registrado del huésped o primer mensaje tras al menos 24 horas sin mensajes entrantes de ese huésped.
+- Durante una conversación activa no se repite la revista aunque el huésped vuelva a saludar o pregunte por servicios. Si pide expresamente la revista, folleto, catálogo o PDF, se envía de nuevo, incluso durante la misma conversación. Cada mensaje entrante distinto puede generar como máximo un envío; los webhooks duplicados no reenvían el archivo.
+- No enviar durante atención humana, en otro canal o cuando no se confirme emisor y antigüedad del mensaje. La recuperación sin metadatos del emisor no reenvía documentos.
+- El historial existente registra la solicitud, aceptación y estados de Meta; una aceptación no equivale a entrega.
+- No reintentar una aceptación incierta. Un fallo del PDF no repite la respuesta de texto.
+- Apagar cambiando WHATSAPP_BROCHURE_ENABLED=false. No se modifica la base de datos ni se añade servicio de pago.
+
+## Pruebas
+`cd backend && node --test test/whatsapp-brochure.test.js`
+Ejecutar también la suite completa del backend. Probar desde el número del responsable en entorno autorizado: saludo, consulta comercial, segundo mensaje, solicitud explícita, handoff, Instagram/Facebook, documento abierto y entrega confirmada en el webhook. No realizar envíos a huéspedes reales durante QA.
+
+Control inicial mediante variable de entorno; el interruptor del panel administrativo queda pendiente.

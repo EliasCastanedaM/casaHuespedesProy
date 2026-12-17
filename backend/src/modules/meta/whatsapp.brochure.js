@@ -1,0 +1,91 @@
+// Brochure delivery is separate from booking and the AI text reply.
+const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export const BROCHURE_FILENAME = "Casa_Huespedes_Pimentel_Revista_V8.pdf";
+export function brochureConfig(source = process.env) {
+  if (source.WHATSAPP_BROCHURE_ENABLED !== "true") return null;
+  try {
+    const url = new URL(source.WHATSAPP_BROCHURE_URL || "");
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return {url: url.href, filename: BROCHURE_FILENAME};
+  } catch { return null; }
+}
+export function explicitBrochureRequest(value) {
+  const text = normalize(value);
+  if (/\b(?:no|nunca|deja de)\s+(?:me\s+)?(?:mandes|envies|quiero|necesito|enviar|mandar)\b/.test(text)) return false;
+  return /\b(?:revista|folleto|brochure|catalogo|pdf)\b/.test(text) &&
+    (/\b(?:envia\w*|manda\w*|comparte\w*|pasa\w*|quiero|deseo|necesito|puedes|tienes|tienen|ver|descargar|send|share)\b/.test(text) ||
+      /^(?:la |el )?(?:revista|folleto|brochure|catalogo|pdf)[?!. ]*$/.test(text));
+}
+export function validBrochureInbound(message, senderId, now = Date.now()) {
+  const timestamp = Number(message?.timestamp) * 1000;
+  return message?.channel === "whatsapp" && message.messageType === "text" &&
+    Boolean(message.externalUserId && message.phoneNumberId && senderId) &&
+    String(message.phoneNumberId) === String(senderId) &&
+    Number.isFinite(timestamp) && timestamp > 0 && now - timestamp >= -60000 &&
+    now - timestamp < 23 * 60 * 60 * 1000;
+}
+export function brochureDocumentPayload(recipient, config) {
+  return { messaging_product: "whatsapp", recipient_type: "individual", ...recipient,
+    type: "document", document: { link: config.url, filename: config.filename,
+      caption: "Conoce Casa Huéspedes Pimentel: habitaciones, servicios, horarios y guía turística. 🌊" }};
+}
+// A new conversation begins on the first incoming message or after 24 hours
+// without an incoming message from this guest. Unlike a rolling delivery
+// cooldown, an active conversation does not restart just because a day has
+// elapsed since its brochure was sent. Explicit requests are independent of
+// the inactivity rule; the same inbound event can never send twice.
+// An uncertain prior attempt is not replayed automatically.
+export async function claimBrochure({db, message, primaryId, config, explicit}) {
+  if (!db?.connect || !primaryId) return null;
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      ["chp-brochure:" + message.externalUserId]);
+    const {rows} = await client.query(
+      `SELECT primary_reply.in_reply_to_message_id AS incoming_id,
+         EXISTS (
+           SELECT 1 FROM meta_messages AS previous
+           WHERE previous.channel='whatsapp'
+             AND previous.external_user_id=$1
+             AND previous.direction='incoming'
+             AND previous.id < incoming.id
+             AND COALESCE(previous.meta_timestamp, previous.created_at) >=
+                 COALESCE(incoming.meta_timestamp, incoming.created_at) - INTERVAL '24 hours'
+         ) AS continuing_conversation,
+         EXISTS (
+           SELECT 1 FROM meta_messages AS document
+           WHERE document.channel='whatsapp'
+             AND document.external_user_id=$1
+             AND document.direction='outgoing'
+             AND document.author='system'
+             AND document.message_type='document'
+             AND document.in_reply_to_message_id=$2
+         ) AS already_claimed
+       FROM meta_messages AS primary_reply
+       JOIN meta_messages AS incoming ON incoming.id=primary_reply.in_reply_to_message_id
+       WHERE primary_reply.id=$2 AND primary_reply.channel='whatsapp'
+         AND primary_reply.external_user_id=$1
+         AND primary_reply.direction='outgoing' AND primary_reply.author='assistant'
+         AND incoming.channel='whatsapp' AND incoming.external_user_id=$1
+         AND incoming.direction='incoming' AND incoming.meta_message_id=$3`,
+      [message.externalUserId, primaryId, message.messageId]);
+    const state = rows[0];
+    if (!state || state.already_claimed || (!explicit && state.continuing_conversation)) {
+      await client.query("COMMIT");
+      return null;
+    }
+    const result = await client.query(
+      `INSERT INTO meta_messages
+         (channel,external_user_id,direction,author,message_type,content,status,
+          meta_timestamp,in_reply_to_message_id)
+       VALUES ('whatsapp',$1,'outgoing','system','document',$2,'pending',NOW(),$3)
+       RETURNING id,content,author,status`,
+      [message.externalUserId,config.url,primaryId]);
+    await client.query("COMMIT");
+    return result.rows[0] || null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(()=>{});
+    throw error;
+  } finally { client.release(); }
+}
