@@ -1187,7 +1187,27 @@ async function sendWithRetry(message, reply, send, sleep) {
   let lastResult;
 
   for (const part of parts) {
-    lastResult = await sendPartWithRetry(message, part, send, sleep, delays);
+    try {
+      lastResult = await sendPartWithRetry(message, part, send, sleep, delays);
+    } catch (error) {
+      // Meta 131000 is an explicit, transient WhatsApp rejection. Allow two
+      // additional spaced attempts only for that code, never after acceptance.
+      if (message.channel !== "whatsapp" || error?.nonRetryable ||
+          Number(error?.graphErrorCode) !== 131000) throw error;
+      let transient = error;
+      for (const delay of [5_000, 10_000]) {
+        await sleep(delay);
+        try {
+          lastResult = await send(message, part);
+          transient = null;
+          break;
+        } catch (nextError) {
+          if (nextError?.nonRetryable || Number(nextError?.graphErrorCode) !== 131000) throw nextError;
+          transient = nextError;
+        }
+      }
+      if (transient) throw transient;
+    }
   }
 
   return lastResult;
