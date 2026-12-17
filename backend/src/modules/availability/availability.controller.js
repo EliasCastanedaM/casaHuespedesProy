@@ -1,3 +1,4 @@
+import { withWebStayQuote } from "../rooms/webSeasonPricing.js";
 import {
   listRoomsForAvailabilityService,
   searchAvailableRoomsService,
@@ -41,7 +42,7 @@ export async function searchCategoryAvailabilityController(req, res, next) {
         nights: result.nights,
         guests_count: result.guests_count,
         available_count: result.available_count,
-        categories: result.categories,
+        categories: result.categories.map(category => withWebStayQuote(category,result.check_in,result.check_out)),
       },
     });
   } catch (error) {
