@@ -27,7 +27,9 @@ api.interceptors.response.use(
     const isLogin = error.config?.url?.includes("/auth/login");
     if (error.response?.status === 401 && !isLogin && getAdminToken()) {
       clearAdminSession();
-      if (window.location.pathname.startsWith("/admin")) {
+      if (window.location.pathname.startsWith("/gestion")) {
+        window.location.assign("/admin/login?next=gestion");
+      } else if (window.location.pathname.startsWith("/admin")) {
         window.location.assign("/admin/login");
       }
     }

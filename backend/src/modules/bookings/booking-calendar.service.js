@@ -37,7 +37,7 @@ export async function getInternalCalendarService({ start, days }, db = pool) {
      ORDER BY display_order NULLS LAST, room_number, id;`
   );
   const bookings = await db.query(
-    `SELECT id, room_id, check_in, check_out, status, booking_code
+    `SELECT id, room_id, check_in, check_out, status, booking_code, source
      FROM bookings
      WHERE check_in < $2::date AND check_out > $1::date
        AND status NOT IN ('cancelled', 'rejected', 'expired')
