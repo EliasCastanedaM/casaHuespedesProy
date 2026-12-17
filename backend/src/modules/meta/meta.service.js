@@ -2,7 +2,7 @@ import { interestTurn, addInterestInvitation } from "../availabilityInterest/int
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
 import crypto from "node:crypto";
-import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation } from "./whatsapp.brochure.js";
+import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation, validSocialBrochureInbound, socialBrochurePayload } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
 import { pool } from "../../config/db.js";
 import {
@@ -18,6 +18,7 @@ import {
 import {
   sendInstagramMessageParts,
   sendInstagramMetaReply,
+  sendInstagramNativeMessage,
   splitInstagramMessage,
   instagramDeliveryParts,
 } from "./instagram.transport.js";
@@ -190,16 +191,22 @@ function parseMessenger(body, channel, ownAccountId) {
       const text = cleanText(message.text);
       if (messageType === "text" && !text) continue;
 
-      messages.push(
-        normalizedMessage({
+      const entryId = cleanText(asObject(entry)?.id);
+      const recipientId = cleanText(asObject(event?.recipient)?.id);
+      // Do not trust inconsistent business identities for attachment delivery.
+      const businessAccountId = entryId && recipientId && entryId !== recipientId
+        ? "" : recipientId || entryId;
+      messages.push({
+        ...normalizedMessage({
           channel,
           externalUserId,
           messageId: message.mid,
           text,
           messageType,
           timestamp: event.timestamp,
-        })
-      );
+        }),
+        ...(businessAccountId ? {businessAccountId} : {}),
+      });
     }
   }
 
@@ -1043,12 +1050,18 @@ async function sendWhatsApp(externalUserId, reply, inboundPhoneNumberId = "") {
   );
 }
 
-// Only use the configured sender and an actual fresh incoming WhatsApp event.
+function brochureInboundEligible(message) {
+  if (message.channel === "whatsapp") return validBrochureInbound(message, env.meta.whatsappPhoneNumberId);
+  const accountId = message.channel === "instagram" ? env.meta.instagramAccountId : env.meta.facebookPageId;
+  return validSocialBrochureInbound(message, accountId);
+}
+
+// Only use the configured sender and a fresh incoming event.
 async function deliverBrochureFollowUp(message, primaryOutgoing, dependencies, eligible) {
-  const config = brochureConfig();
+  const config = brochureConfig(process.env, message.channel);
   const explicit = explicitBrochureRequest(message.text);
   if (!config || !dependencies.db || !primaryOutgoing?.id || (!eligible && !explicit) ||
-      !validBrochureInbound(message, env.meta.whatsappPhoneNumberId)) return;
+      !brochureInboundEligible(message)) return;
   let outgoing;
   try {
     if (await dependencies.getHandoff(message.channel,message.externalUserId)) return;
@@ -1058,8 +1071,16 @@ async function deliverBrochureFollowUp(message, primaryOutgoing, dependencies, e
       await dependencies.recordOutgoing(message,config.url,"system",null,new Error("Atención humana activa; revista no enviada"),dependencies.db,outgoing);
       return;
     }
-    const result = await graphPost(env.meta.whatsappPhoneNumberId + "/messages",env.meta.whatsappAccessToken,
-      brochureDocumentPayload(whatsappRecipientAddress(message.externalUserId),config));
+    let result;
+    if (message.channel === "whatsapp") {
+      result = await graphPost(env.meta.whatsappPhoneNumberId + "/messages",env.meta.whatsappAccessToken,
+        brochureDocumentPayload(whatsappRecipientAddress(message.externalUserId),config));
+    } else {
+      const payload = socialBrochurePayload(message.channel,message.externalUserId,config);
+      result = message.channel === "instagram"
+        ? await sendInstagramNativeMessage(message.externalUserId,payload.message)
+        : await graphPost(env.meta.facebookPageId + "/messages",env.meta.facebookPageAccessToken,payload);
+    }
     if (!sentMessageId(result)) throw new Error("Meta no devolvió ID de aceptación del documento.");
     await dependencies.recordOutgoing(message,config.url,"system",result,null,dependencies.db,outgoing);
   } catch (error) {
@@ -1067,7 +1088,7 @@ async function deliverBrochureFollowUp(message, primaryOutgoing, dependencies, e
     if (outgoing) {
       try { await dependencies.recordOutgoing(message,config.url,"system",null,new Error("No se confirmó aceptación de la revista; verificar estado antes de reenviar."),dependencies.db,outgoing); } catch {}
     }
-    console.warn(JSON.stringify({component:"meta_webhook",event:"brochure_delivery_unconfirmed",code:cleanText(error?.code)||"unknown"}));
+    console.warn(JSON.stringify({component:"meta_webhook",event:"brochure_delivery_unconfirmed",channel:message.channel,code:cleanText(error?.graphErrorCode || error?.code)||"unknown"}));
   }
 }
 
@@ -1737,7 +1758,7 @@ export async function processMetaMessage(message, overrides = {}) {
     const welcome = firstMessage ? globalAssistantWelcome(message.text) : "";
 
     let reply;
-    const brochureReady = Boolean(brochureConfig()) && validBrochureInbound(message, env.meta.whatsappPhoneNumberId);
+    const brochureReady = Boolean(brochureConfig(process.env, message.channel)) && brochureInboundEligible(message);
     const brochureRequested = brochureReady && explicitBrochureRequest(message.text);
     let brochureEligible = greetingOnly;
     let newCommercialSession = false;
