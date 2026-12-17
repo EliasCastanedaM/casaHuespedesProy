@@ -29,13 +29,11 @@ export function brochureDocumentPayload(recipient, config) {
     type: "document", document: { link: config.url, filename: config.filename,
       caption: "Conoce Casa Huéspedes Pimentel: habitaciones, servicios, horarios y guía turística. 🌊" }};
 }
-// A new conversation begins on the first incoming message or after 24 hours
-// without an incoming message from this guest. Unlike a rolling delivery
-// cooldown, an active conversation does not restart just because a day has
-// elapsed since its brochure was sent. Explicit requests are independent of
-// the inactivity rule; the same inbound event can never send twice.
+// A direct inquiry starts a new session after 24 hours of inactivity.
+// A new greeting starts a session after 3 hours or on a new Lima calendar day.
+// Explicit requests are independent; the same inbound event cannot send twice.
 // An uncertain prior attempt is not replayed automatically.
-export async function claimBrochure({db, message, primaryId, config, explicit}) {
+export async function claimBrochure({db, message, primaryId, config, explicit, greeting = false}) {
   if (!db?.connect || !primaryId) return null;
   const client = await db.connect();
   try {
@@ -50,8 +48,12 @@ export async function claimBrochure({db, message, primaryId, config, explicit}) 
              AND previous.external_user_id=$1
              AND previous.direction='incoming'
              AND previous.id < incoming.id
-             AND COALESCE(previous.meta_timestamp, previous.created_at) >=
-                 COALESCE(incoming.meta_timestamp, incoming.created_at) - INTERVAL '24 hours'
+             AND COALESCE(previous.meta_timestamp, previous.created_at) >
+                 COALESCE(incoming.meta_timestamp, incoming.created_at) -
+                   CASE WHEN $4::boolean THEN INTERVAL '3 hours' ELSE INTERVAL '24 hours' END
+             AND (NOT $4::boolean OR
+               (COALESCE(previous.meta_timestamp, previous.created_at) AT TIME ZONE 'America/Lima')::date =
+               (COALESCE(incoming.meta_timestamp, incoming.created_at) AT TIME ZONE 'America/Lima')::date)
          ) AS continuing_conversation,
          EXISTS (
            SELECT 1 FROM meta_messages AS document
@@ -69,7 +71,7 @@ export async function claimBrochure({db, message, primaryId, config, explicit}) 
          AND primary_reply.direction='outgoing' AND primary_reply.author='assistant'
          AND incoming.channel='whatsapp' AND incoming.external_user_id=$1
          AND incoming.direction='incoming' AND incoming.meta_message_id=$3`,
-      [message.externalUserId, primaryId, message.messageId]);
+      [message.externalUserId, primaryId, message.messageId, greeting]);
     const state = rows[0];
     if (!state || state.already_claimed || (!explicit && state.continuing_conversation)) {
       await client.query("COMMIT");
@@ -88,4 +90,24 @@ export async function claimBrochure({db, message, primaryId, config, explicit}) 
     await client.query("ROLLBACK").catch(()=>{});
     throw error;
   } finally { client.release(); }
+}
+
+// For first direct commercial inquiries, show the existing welcome before the answer.
+// Never use this to override scope checks or human handoff.
+export async function isNewBrochureConversation(db, message, incomingId) {
+  if (!db?.query || !incomingId) return false;
+  const {rows} = await db.query(
+    `SELECT NOT EXISTS (
+       SELECT 1 FROM meta_messages AS previous
+       WHERE previous.channel='whatsapp' AND previous.external_user_id=$1
+         AND previous.direction='incoming' AND previous.id < incoming.id
+         AND COALESCE(previous.meta_timestamp,previous.created_at) >
+             COALESCE(incoming.meta_timestamp,incoming.created_at) - INTERVAL '24 hours'
+     ) AS new_conversation
+     FROM meta_messages AS incoming
+     WHERE incoming.id=$2 AND incoming.channel='whatsapp'
+       AND incoming.external_user_id=$1 AND incoming.direction='incoming'
+       AND incoming.meta_message_id=$3`,
+    [message.externalUserId,incomingId,message.messageId]);
+  return rows[0]?.new_conversation === true;
 }
