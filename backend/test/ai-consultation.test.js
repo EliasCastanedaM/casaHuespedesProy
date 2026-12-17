@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {consultationEnabled,REFERENCE_RATES,referenceRateReply,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
+import {CONSULTATION_WELCOME,consultationEnabled,REFERENCE_RATES,referenceRateReply,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
 test("consultation mode explicitly enabled and all six rates authoritative",()=>{
  assert.equal(consultationEnabled({}),false);
  assert.equal(consultationEnabled({CHP_CONSULTATION_ONLY:"true"}),true);
@@ -36,4 +36,10 @@ test("mode contract overrides historical booking and occupancy rules",()=>{
  assert.match(p,/handoff=true/);
  assert.match(p,/No uses importes históricos/);
  assert.match(p,/contrato antiguo/);
+});
+
+
+test("approved welcome introduces assistant, services and the PDF without confirming reservations",()=>{
+ assert.equal(CONSULTATION_WELCOME,"¡Hola! 👋 Bienvenido(a) a Casa Huéspedes Pimentel. 🌊☀️\n\nSoy tu asistente virtual y estoy aquí para ayudarte a planificar una estancia agradable con nosotros.\n\nPuedo brindarte información sobre:\n\n🛏️ Habitaciones y tarifas.\n📅 Consultas de disponibilidad.\n🏨 Servicios y comodidades.\n📍 Ubicación y cómo llegar.\n📋 Horarios y políticas del hospedaje.\n🌴 Lugares turísticos y actividades en Pimentel.\n\n📖 También te comparto nuestra revista informativa en PDF, donde podrás conocer nuestro hospedaje, explorar fotografías de nuestras instalaciones y descubrir todo lo que tenemos para ofrecerte.\n\n¿En qué puedo ayudarte hoy? 😊");
+ assert.ok(CONSULTATION_WELCOME.length < 1000);
 });
