@@ -1,3 +1,4 @@
+import { withWebStayQuote } from "../rooms/webSeasonPricing.js";
 import {
   checkAvailabilityService,
   createBookingByCategoryService,
@@ -69,7 +70,7 @@ export async function checkAvailabilityController(req, res, next) {
         occupied_quantity: Number(category.occupied_quantity || 0),
         is_available: Number(category.available_quantity || 0) > 0,
         available: Number(category.available_quantity || 0) > 0,
-        price_per_night: category.price_per_night,
+        ...(({price_per_night,total_amount,seasonal_nights,regular_nights,mixed_rates})=>({price_per_night,total_amount,seasonal_nights,regular_nights,mixed_rates}))(withWebStayQuote(category,result.check_in,result.check_out)),
       },
     });
   } catch (error) {
@@ -157,7 +158,7 @@ export async function createBookingController(req, res, next) {
         document_number:
           customer?.document_number || req.body.document_number || "",
       },
-    });
+    }, {webSeasonPricing:true});
 
     if (result.mode === "inquiry") {
       return res.status(201).json({
