@@ -1,4 +1,5 @@
 import axios from "axios";
+import { adminLoginPath } from "./adminReturn.js";
 import { getAdminToken, clearAdminSession } from "./adminSession.js";
 
 const defaultApiUrl = import.meta.env.DEV
@@ -28,7 +29,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !isLogin && getAdminToken()) {
       clearAdminSession();
       if (window.location.pathname.startsWith("/admin")) {
-        window.location.assign("/admin/login");
+        window.location.assign(adminLoginPath(window.location.pathname, window.location.search));
       }
     }
     return Promise.reject(error);

@@ -183,7 +183,9 @@ export default function MessagesAdmin() {
       if (!append) {
         setSelectedId((current) =>
           current && next.some((item) => conversationId(item) === current)
-            ? current : next[0] ? conversationId(next[0]) : ""
+            ? current : requestedContact && debouncedSearch === requestedContact && channel === requestedChannel
+              ? (next.find(item => String(item.external_user_id) === requestedContact && item.channel === requestedChannel) ? requestedChannel + ":" + requestedContact : "")
+              : next[0] ? conversationId(next[0]) : ""
         );
       }
       setError("");
@@ -197,7 +199,7 @@ export default function MessagesAdmin() {
         setLoadingMore(false);
       }
     }
-  }, [channel, statusFilter, debouncedSearch]);
+  }, [channel, statusFilter, debouncedSearch, requestedContact, requestedChannel]);
 
   const loadMessages = useCallback(async (conversation, quiet = false) => {
     const sequence = ++messageSequence.current;
