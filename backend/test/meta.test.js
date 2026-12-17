@@ -1635,3 +1635,14 @@ for (const channel of ["whatsapp", "instagram", "facebook"]) {
   });
 }
 
+
+test("conserva la cuenta destino de eventos sociales para enviar documentos seguros",()=>{
+ for(const [object,channel] of [["page","facebook"],["instagram","instagram"]]){
+   const payload={object,entry:[{id:"business",messaging:[{sender:{id:"guest"},recipient:{id:"business"},timestamp:Date.now(),message:{mid:"test",text:"Hola"}}]}]};
+   const [message]=parseMetaWebhook(payload);
+   assert.equal(message.channel,channel);
+   assert.equal(message.businessAccountId,"business");
+   payload.entry[0].messaging[0].recipient.id="other";
+   assert.equal(parseMetaWebhook(payload)[0].businessAccountId,undefined);
+ }
+});

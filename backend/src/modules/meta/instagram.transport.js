@@ -95,7 +95,7 @@ export function verifyInstagramSignature(signatureHeader, rawBody) {
   );
 }
 
-async function instagramPost(externalUserId, reply) {
+async function instagramPost(externalUserId, reply, nativeMessage = null) {
   if (!env.meta.instagramAccountId) {
     throw new Error("Falta INSTAGRAM_ACCOUNT_ID.");
   }
@@ -114,9 +114,9 @@ async function instagramPost(externalUserId, reply) {
       },
       body: JSON.stringify({
         recipient: { id: externalUserId },
-        message: reply === SERVICES_IMAGE_URL
+        message: nativeMessage || (reply === SERVICES_IMAGE_URL
           ? {attachment:{type:"image",payload:{url:SERVICES_IMAGE_URL}}}
-          : instagramLinkMessage(reply) || {text:reply},
+          : instagramLinkMessage(reply) || {text:reply}),
       }),
       signal: AbortSignal.timeout(15_000),
     }
@@ -140,6 +140,9 @@ async function instagramPost(externalUserId, reply) {
   }
 }
 
+export async function sendInstagramNativeMessage(externalUserId, nativeMessage) {
+  return instagramPost(externalUserId, "", nativeMessage);
+}
 export async function sendInstagramMetaReply(message, reply) {
   return instagramPost(message.externalUserId, reply);
 }
