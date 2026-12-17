@@ -10,7 +10,7 @@ Función opt-in, independiente de reservas, precios, pagos y flujo de disponibil
 
 ## Comportamiento
 - Saludo inicial o consulta comercial inicial: bienvenida del asistente (más respuesta a la consulta, si corresponde), seguida del PDF nativo. En consultas directas, la sesión se reinicia tras 24 horas sin mensajes entrantes.
-- Saludo de regreso: reenvío de bienvenida y revista tras 3 horas sin mensajes entrantes o al cambiar de fecha local (America/Lima). Durante una sesión activa no se repite la revista por saludos seguidos ni por consultas de servicios. Si pide expresamente la revista, folleto, catálogo o PDF, se envía de nuevo, incluso durante la misma conversación. Cada mensaje entrante distinto puede generar como máximo un envío; los webhooks duplicados no reenvían el archivo.
+- Cada saludo independiente que activa la bienvenida del asistente también activa el PDF, sin tiempo mínimo de espera. Las consultas de servicios durante una sesión activa no reenvían la revista. La deduplicación conserva un máximo de un PDF por mensaje entrante. Si pide expresamente la revista, folleto, catálogo o PDF, se envía de nuevo, incluso durante la misma conversación. Cada mensaje entrante distinto puede generar como máximo un envío; los webhooks duplicados no reenvían el archivo.
 - No enviar durante atención humana, en otro canal o cuando no se confirme emisor y antigüedad del mensaje. La recuperación sin metadatos del emisor no reenvía documentos.
 - El historial existente registra la solicitud, aceptación y estados de Meta; una aceptación no equivale a entrega.
 - No reintentar una aceptación incierta. Un fallo del PDF no repite la respuesta de texto.
