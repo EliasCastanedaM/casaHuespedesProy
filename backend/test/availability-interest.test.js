@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing,INVITE} from "../src/modules/availabilityInterest/interest.logic.js";
-import {interestTurn,prepareInterestOffer,buildInterestEmail,buildWhatsAppDraft,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
+import {interestTurn,prepareInterestOffer,addInterestInvitation,buildInterestEmail,buildWhatsAppDraft,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
 const on={CHP_CONSULTATION_ONLY:"true",CHP_AVAILABILITY_INTEREST:"true"};
 test("both flags required",()=>{assert.equal(enabled(on),true);assert.equal(enabled({}),false);assert.equal(enabled({CHP_AVAILABILITY_INTEREST:"true"}),false);});
 test("explicit consent, not generic acknowledgement",()=>{for(const q of ["Sí, quiero","SI QUIERO!","Sí, quiero consultar la disponibilidad"])assert.equal(consent(q),true,q);for(const q of ["sí","ok","gracias","me gusta","no quiero","quiero reservar","sí quiero una pizza"])assert.equal(consent(q),false,q);assert.equal(decline("No, gracias"),true);});
@@ -78,5 +78,22 @@ test("worker only activates handoff after accepted email for definitive offer",a
   claimed=false;calls.length=0;
   await processInterestEmails(db,async()=>{throw Object.assign(Error("rejected"),{definitive:true});});
   assert.equal(calls.some(c=>c.sql.includes("handoff_active=true")),false);
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+
+test("intermediate breakfast question resumes pending preparation and room selection still works",async()=>{
+ const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  const base={channel:"whatsapp",externalUserId:"test",messageType:"text"};
+  const prior=[{author:"assistant",content:"Sí, el desayuno está incluido.",status:"read",created_at:new Date()},{author:"client",content:"¿El desayuno está incluido?"},{author:"assistant",content:"Para preparar su solicitud, indíqueme qué habitación prefiere.",status:"read",created_at:new Date()}];
+  const facts=[{content:"Quiero hospedarme del 28 al 30 de diciembre"},{content:"¿Qué habitaciones tienen para dos personas?"}];
+  const db={query:async(sql)=>{if(sql.includes("ORDER BY id DESC LIMIT 20"))return {rows:prior};if(sql.startsWith("SELECT content"))return {rows:facts.slice()};return {rows:[]};}};
+  const reply=await addInterestInvitation({...base,text:"¿El desayuno está incluido?"},50,"Sí, el desayuno está incluido.",db);
+  assert.match(reply,/desayuno está incluido/);assert.match(reply,/qué habitación prefiere/);assert.equal(hasOffer(reply),false);
+  const selected=await interestTurn({...base,text:"Prefiero la Matrimonial Ejecutiva."},51,db);
+  assert.match(selected.reply,/Resumen de su solicitud/);assert.match(selected.reply,/Matrimonial Ejecutiva/);assert.match(selected.reply,/28 al 30/);assert.match(selected.reply,/dos personas/);assert.equal(hasOffer(selected.reply),true);
+  prior.unshift({author:"client",content:"No, gracias"});
+  const afterDecline=await addInterestInvitation({...base,text:"¿El desayuno está incluido?"},52,"Sí, el desayuno está incluido.",db);
+  assert.equal(afterDecline,"Sí, el desayuno está incluido.");
  }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
 });
