@@ -43,3 +43,16 @@ test("no permite acciones de conversaciones inexistentes o durante guardado", ()
   assert.equal(canChangeConversationResolution({ channel: "whatsapp" }, true), false);
   assert.equal(canChangeConversationMode({ channel: "whatsapp" }, true), false);
 });
+
+test("admin email conversation destination survives login and cannot redirect externally", async()=>{
+ const {conversationReturnTo,adminLoginPath}=await import("../src/services/adminReturn.js");
+ const destination="/admin/mensajes?channel=instagram&contact=123456789";
+ const login=adminLoginPath("/admin/mensajes","?channel=instagram&contact=123456789");
+ assert.equal(new URL(login,"https://internal.invalid").searchParams.get("returnTo"),destination);
+ assert.equal(conversationReturnTo(destination),destination);
+ assert.equal(conversationReturnTo("https://evil.example/admin/mensajes?channel=instagram&contact=123"),null);
+ assert.equal(conversationReturnTo("//evil.example/admin/mensajes?channel=instagram&contact=123"),null);
+ assert.equal(conversationReturnTo("/admin/mensajes?channel=unknown&contact=123"),null);
+ assert.equal(conversationReturnTo("/admin/mensajes?channel=facebook&contact="),null);
+ assert.equal(adminLoginPath("/admin/reservas"),"/admin/login");
+});
