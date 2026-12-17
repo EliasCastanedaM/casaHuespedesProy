@@ -1666,3 +1666,14 @@ test("consultation recovery completes superseded turns without generating or sen
   if(original===undefined)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=original;
  }
 });
+
+test("WhatsApp transient 131000 retries with bounded backoff and stops after acceptance",async()=>{
+ let sends=0;const delays=[];
+ const response=await processMetaMessage(message(),successfulDependencies({
+   sendReply:async()=>{sends++;if(sends<4)throw Object.assign(new Error("transient"),{graphErrorCode:131000});return {messages:[{id:"accepted"}]};},
+   sleep:async(ms)=>{delays.push(ms);},
+ }));
+ assert.equal(response.status,"replied");
+ assert.equal(sends,4);
+ assert.deepEqual(delays,[500,2000,5000]);
+});
