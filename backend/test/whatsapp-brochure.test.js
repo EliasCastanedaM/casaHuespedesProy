@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {brochureConfig,explicitBrochureRequest,validBrochureInbound,brochureDocumentPayload,claimBrochure} from "../src/modules/meta/whatsapp.brochure.js";
+import {brochureConfig,explicitBrochureRequest,validBrochureInbound,brochureDocumentPayload,claimBrochure,isNewBrochureConversation} from "../src/modules/meta/whatsapp.brochure.js";
 const config=brochureConfig({WHATSAPP_BROCHURE_ENABLED:"true",WHATSAPP_BROCHURE_URL:"https://example.org/revista.pdf"});
 test("feature disabled by default; requires public HTTPS URL",()=>{
  assert.equal(brochureConfig({}),null);
@@ -39,7 +39,26 @@ test("conversation-start and explicit-request rules with durable deduplication",
    const result=await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit});
    assert.equal(Boolean(result),expected);
    assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO meta_messages")),expected);
-   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test"]);
+   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test",false]);
    assert.ok(calls.find(([sql])=>sql.includes("INTERVAL '24 hours'")));
  }
+});
+
+test("returning greeting selects 3 hours and local calendar day; direct inquiry retains 24 hours",async()=>{
+ for(const greeting of [true,false]) {
+   let seen;
+   const client={query:async(sql,params)=>{if(sql.includes("SELECT primary_reply")){seen={sql,params};return {rows:[{continuing_conversation:false,already_claimed:false}]};}return {rows:sql.includes("INSERT INTO")?[{id:42}]:[]}},release(){}};
+   await claimBrochure({db:{connect:async()=>client},message:{externalUserId:"u",messageId:"m"},primaryId:1,config,explicit:false,greeting});
+   assert.equal(seen.params[3],greeting);
+   assert.match(seen.sql,/CASE WHEN \$4::boolean THEN INTERVAL '3 hours' ELSE INTERVAL '24 hours' END/);
+   assert.match(seen.sql,/AT TIME ZONE 'America\/Lima'/);
+ }
+});
+test("welcome session lookup requires matching inbound and no recent messages",async()=>{
+ const message={externalUserId:"u",messageId:"m"};
+ for(const state of [true,false]) {
+   const db={query:async(sql,params)=>{assert.match(sql,/INTERVAL '24 hours'/);assert.deepEqual(params,["u",1,"m"]);return {rows:[{new_conversation:state}]};}};
+   assert.equal(await isNewBrochureConversation(db,message,1),state);
+ }
+ assert.equal(await isNewBrochureConversation(null,message,1),false);
 });
