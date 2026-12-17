@@ -55,6 +55,7 @@ export async function checkAvailabilityController(req, res, next) {
       });
     }
 
+    const quote = withWebStayQuote(category,result.check_in,result.check_out);
     return res.json({
       success: true,
       data: {
@@ -70,7 +71,11 @@ export async function checkAvailabilityController(req, res, next) {
         occupied_quantity: Number(category.occupied_quantity || 0),
         is_available: Number(category.available_quantity || 0) > 0,
         available: Number(category.available_quantity || 0) > 0,
-        ...(({price_per_night,total_amount,seasonal_nights,regular_nights,mixed_rates})=>({price_per_night,total_amount,seasonal_nights,regular_nights,mixed_rates}))(withWebStayQuote(category,result.check_in,result.check_out)),
+        price_per_night: quote.price_per_night,
+        total_amount: quote.total_amount,
+        seasonal_nights: quote.seasonal_nights,
+        regular_nights: quote.regular_nights,
+        mixed_rates: quote.mixed_rates,
       },
     });
   } catch (error) {
