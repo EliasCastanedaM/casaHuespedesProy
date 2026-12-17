@@ -1,4 +1,6 @@
 import { interestTurn, addInterestInvitation } from "../availabilityInterest/interest.service.js";
+import { enabled as availabilityInterestEnabled, INVITE, hasOffer } from "../availabilityInterest/interest.logic.js";
+import { consultationEnabled } from "../ai/ai.consultation.js";
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
 import crypto from "node:crypto";
@@ -1715,7 +1717,17 @@ export async function processMetaMessage(message, overrides = {}) {
     const humanRequested = isHumanHandoffRequest(message.text);
     const contactConfirmed = isHumanContactConfirmation(message.text);
     const continueWithAi = isContinueWithAiConfirmation(message.text);
-    if (message.messageType === "text" && (humanRequested || contactConfirmed || continueWithAi)) {
+    if (consultationEnabled() && message.messageType === "text" && humanRequested && availabilityInterestEnabled()) {
+      if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
+        await dependencies.complete(message);
+        return {status:"handoff_active_after_generation"};
+      }
+      const outgoing = await dependencies.createOutgoing(message, INVITE, "assistant", incomingId);
+      await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
+      await dependencies.complete(message);
+      return { status: "replied" };
+    }
+    if (!consultationEnabled() && message.messageType === "text" && (humanRequested || contactConfirmed || continueWithAi)) {
       const contact = await dependencies.humanAssistanceContext(message.channel, message.externalUserId);
       const acceptedContact = contact.awaitingConfirmation && contactConfirmed;
       if (humanRequested || acceptedContact || (contact.awaitingConfirmation && continueWithAi)) {
@@ -1799,7 +1811,11 @@ export async function processMetaMessage(message, overrides = {}) {
       if (!mockedPersistence && incomingId && result.mode === "consultation_information") {
         result.reply = await addInterestInvitation(message,incomingId,result.reply,dependencies.db);
       }
-      if (result.mode === "human_review_required") {
+      if (result.mode === "human_review_required" && consultationEnabled()) {
+        // Model requests for review are not authorization to pause consultation.
+        reply = result.reply;
+        if (availabilityInterestEnabled() && !hasOffer(reply)) reply += "\n\n" + INVITE;
+      } else if (result.mode === "human_review_required") {
         // La IA puede solicitar revisión mientras el personal toma el chat
         // desde WhatsApp Business. Evitar una respuesta automática tardía y
         // no sobrescribir el inicio de la atención humana ya registrada.

@@ -1,6 +1,6 @@
 import {pool} from "../../config/db.js";
 import {env} from "../../config/env.js";
-import {enabled,consent,decline,directInterest,hasOffer,roomMatches,invitation,extractFacts,missing,ASK_PREFIX,REGISTERED,result,offerForAnswer} from "./interest.logic.js";
+import {enabled,consent,decline,directInterest,hasOffer,roomMatches,invitation,extractFacts,missing,ASK_PREFIX,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
 const channelOK=c=>["whatsapp","instagram","facebook"].includes(c);
 const openSQL="status IN ('collecting','new','in_attention')";
 export async function interestTurn(message,incomingId,db=pool){
@@ -28,7 +28,7 @@ export async function interestTurn(message,incomingId,db=pool){
  if(consent(message.text)){
   const prior=(await db.query("SELECT id,author,content,status,created_at FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND author<>'system' AND message_type='text' ORDER BY id DESC LIMIT 1",[...key,incomingId])).rows[0];
   if(!prior||prior.author!=="assistant"||!["sent","delivered","read"].includes(prior.status)||!hasOffer(prior.content)||Date.now()-Date.parse(prior.created_at)>86400000)
-    return result("¿Deseas consultar la disponibilidad de alguna habitación? Dime cuál te interesa y te ayudaré. 😊");
+    return result("Para ayudarte, dime cuál te interesa. 😊\n\n"+INVITE);
   // Only recent guest statements from this exchange. Do not reuse a previous
   // confirmed/closed lead or assume dates from an older stay.
   const earlier=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 6",[...key,incomingId])).rows.reverse().map(x=>x.content);
@@ -52,8 +52,6 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const key=[message.channel,message.externalUserId];
  const exists=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" LIMIT 1",key)).rows.length;
  if(exists)return reply;
- const previous=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='assistant' AND id<$3 AND created_at>=now()-interval '30 minutes' AND status IN ('sent','delivered','read') ORDER BY id DESC LIMIT 5",[...key,incomingId])).rows;
- if(previous.some(x=>hasOffer(x.content)))return reply;
  return offerForAnswer(message.text,reply);
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -86,7 +84,18 @@ export async function processInterestEmails(db=pool,send=sendInterestEmail){
   if(!row)break;
   try{
    const id=await send(row);
-   await db.query("UPDATE public.availability_interests SET notify_status='sent',notified_at=now(),provider_message_id=$2,locked_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1 AND notify_status='sending'",[row.id,id]);
+   // Only a successful provider acceptance of a definitive consent may pause AI.
+   await db.query(`WITH sent AS (
+     UPDATE public.availability_interests SET notify_status='sent',notified_at=now(),provider_message_id=$2,locked_at=NULL,last_error=NULL,updated_at=now()
+     WHERE id=$1 AND notify_status='sending' RETURNING channel,external_user_id,offer_message_id,consent_message_id,status
+   ) UPDATE public.meta_conversations c SET handoff_active=true,handoff_requested_at=now(),handoff_resolved_at=NULL,updated_at=now()
+   FROM sent s JOIN public.meta_messages o ON o.id=s.offer_message_id
+   JOIN public.meta_messages m ON m.id=s.consent_message_id
+   WHERE c.channel=s.channel AND c.external_user_id=s.external_user_id
+     AND s.status IN ('new','in_attention') AND NOT c.handoff_active AND c.resolved_at IS NULL
+     AND o.author='assistant' AND o.channel=s.channel AND o.external_user_id=s.external_user_id
+     AND position($3 in o.content)>0 AND m.author='client' AND m.channel=s.channel AND m.external_user_id=s.external_user_id
+     AND (c.handoff_resolved_at IS NULL OR c.handoff_resolved_at<=m.created_at)`,[row.id,id,INVITE]);
   }catch(e){
    const status=e.retryable&&row.attempts<5?"pending":e.definitive?"failed":"uncertain";
    await db.query("UPDATE public.availability_interests SET notify_status=$2,last_error=$3,next_attempt_at=now()+($4::int*interval '1 minute'),locked_at=NULL,updated_at=now() WHERE id=$1 AND notify_status='sending'",[row.id,status,e.retryable?"Límite temporal del proveedor":e.definitive?"Proveedor rechazó el correo":"Confirmación de envío incierta",Math.min(30,2**row.attempts)]);

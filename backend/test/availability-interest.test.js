@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing} from "../src/modules/availabilityInterest/interest.logic.js";
+import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing,INVITE} from "../src/modules/availabilityInterest/interest.logic.js";
 import {interestTurn,buildInterestEmail,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
 const on={CHP_CONSULTATION_ONLY:"true",CHP_AVAILABILITY_INTEREST:"true"};
 test("both flags required",()=>{assert.equal(enabled(on),true);assert.equal(enabled({}),false);assert.equal(enabled({CHP_AVAILABILITY_INTEREST:"true"}),false);});
@@ -29,4 +29,24 @@ test("worker does not send while recipient verification flag is off",async()=>{
  const saved={};for(const [k,v] of Object.entries({...on,CHP_AVAILABILITY_EMAIL_ENABLED:"false"})){saved[k]=process.env[k];process.env[k]=v;}
  try{const calls=[];await processInterestEmails({query:async(s)=>{calls.push(s);return{rows:[]};}},async()=>{throw Error("must not send");});assert.equal(calls.length,1);assert.match(calls[0],/collect_until/);}
  finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+
+test("definitive invitation and explicit consent are different from dates and legacy offers",()=>{
+ assert.equal(directInterest("Quiero hospedarme del 28 al 30 de diciembre"),true);
+ assert.equal(consent("Quiero hospedarme del 28 al 30 de diciembre"),false);
+ assert.equal(hasOffer("¿Te gustaría consultar la disponibilidad de esta habitación? Para continuar, escribe «Sí, quiero»."),false);
+ assert.equal(hasOffer(INVITE),true);
+});
+test("worker only activates handoff after accepted email for definitive offer",async()=>{
+ const saved={};for(const [k,v] of Object.entries({...on,CHP_AVAILABILITY_EMAIL_ENABLED:"true"})){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  let claimed=false;const calls=[];
+  const db={query:async(sql,params)=>{calls.push({sql,params});if(sql.includes("FOR UPDATE SKIP LOCKED")&&!claimed){claimed=true;return {rows:[{id:1,attempts:1}]};}return {rows:[]};}};
+  await processInterestEmails(db,async()=>"provider-id");
+  const marked=calls.find(c=>c.sql.includes("handoff_active=true"));assert.ok(marked);assert.equal(marked.params[1],"provider-id");assert.equal(marked.params[2],INVITE);
+  assert.match(marked.sql,/handoff_resolved_at<=m.created_at/);
+  claimed=false;calls.length=0;
+  await processInterestEmails(db,async()=>{throw Object.assign(Error("rejected"),{definitive:true});});
+  assert.equal(calls.some(c=>c.sql.includes("handoff_active=true")),false);
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
 });
