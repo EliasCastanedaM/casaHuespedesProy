@@ -39,7 +39,9 @@ export function extractFacts(messages){
   const t=text(raw), n=clean(t);
   if(!t||consent(t)||decline(t))continue;
   const room=roomMatches(t);
-  if(room.length===1){facts.room_name=room[0].name;facts.reference_rate=room[0].night;}
+  if(/\b(?:sin preferencia|cualquier habitacion|cualquiera|aun no he elegido|aun no decido)\b/.test(n)){facts.room_name="Sin preferencia (por definir)";facts.reference_rate=null;}
+  else if(room.length===1){facts.room_name=room[0].name;facts.reference_rate=room[0].night;}
+  else if(room.length>1){delete facts.room_name;delete facts.reference_rate;}
   const date=t.match(/\b(?:del?\s+)?\d{1,2}\s*(?:al|hasta|a|[-–])\s*\d{1,2}(?:\s+de\s+[\p{L}]+)?(?:\s+de\s+\d{4})?\b/iu)
    ||t.match(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\s*(?:al|hasta|a|y|[-–])\s*\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/iu)
    ||t.match(/\b(?:hoy|mañana|pasado mañana|este fin de semana|el próximo fin de semana|today|tomorrow)\b(?:[^.!?]{0,45}\b(?:noches?|nights?))?/iu)
@@ -54,7 +56,7 @@ export function extractFacts(messages){
  }
  return facts;
 }
-export const missing=facts=>[!facts.room_name&&"qué habitación prefieres",!facts.dates_text&&"tus fechas de ingreso y salida",!facts.guests_text&&"cuántos adultos y niños viajarán (con sus edades)"].filter(Boolean);
+export const missing=facts=>[!facts.room_name&&"qué habitación prefiere",!facts.dates_text&&"sus fechas de ingreso y salida",!facts.guests_text&&"cuántos adultos y niños viajarán (con sus edades)"].filter(Boolean);
 export const ASK_PREFIX="¡Perfecto! 😊 Para que el administrador revise tu solicitud, indícame ";
 export const REGISTERED="¡Gracias! 😊 Su solicitud quedó registrada para enviarla a nuestra administración. El equipo verificará la disponibilidad y coordinará los detalles por este chat. Esto no confirma una reserva.";
 export const result=reply=>({reply,mode:"consultation_information",responseId:null,deterministic:true});
