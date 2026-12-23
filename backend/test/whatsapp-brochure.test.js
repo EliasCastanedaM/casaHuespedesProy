@@ -9,7 +9,7 @@ test("feature disabled by default; requires public HTTPS URL",()=>{
 });
 test("explicit request and negative cases",()=>{
  for(const text of ["Envíame la revista","¿Tienen un PDF?","folleto","Pásame el catálogo","Quiero más información","¿Me brindas más info?","Más detalles por favor","Información adicional","Can I get more information?"]) assert.equal(explicitBrochureRequest(text),true,text);
- for(const text of ["Hola","Gracias","No quiero la revista","No me envíes el PDF","¿Cuánto cuesta?","Buenos días","Hola, ¿hay habitaciones?","No quiero más información","No me envíes más detalles","No necesito información adicional"]) assert.equal(explicitBrochureRequest(text),false,text);
+ for(const text of ["Hola","Gracias","No quiero la revista","No me envíes el PDF","¿Cuánto cuesta?","Buenos días","Hola, ¿hay habitaciones?","No quiero más información","No me envíes más detalles","No necesito información adicional","No tengo más información","Gracias por la información adicional","Ya recibí más información"]) assert.equal(explicitBrochureRequest(text),false,text);
 });
 test("requires fresh signed-message sender identity and WhatsApp text",()=>{
  const now=Date.now(), m={channel:"whatsapp",messageType:"text",externalUserId:"51900000000",phoneNumberId:"123",timestamp:String(Math.floor(now/1000))};
