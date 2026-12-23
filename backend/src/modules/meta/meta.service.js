@@ -1063,7 +1063,7 @@ function brochureInboundEligible(message) {
 async function deliverBrochureFollowUp(message, primaryOutgoing, dependencies, eligible) {
   const config = brochureConfig(process.env, message.channel);
   const explicit = explicitBrochureRequest(message.text);
-  if (!config || !dependencies.db || !primaryOutgoing?.id || (!eligible && !explicit) ||
+  if (!config || !dependencies.db || !primaryOutgoing?.id || !explicit ||
       !brochureInboundEligible(message)) return;
   let outgoing;
   try {
