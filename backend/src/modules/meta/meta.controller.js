@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getGeneralAttention, setGeneralAttention } from "./meta.attention.js";
 import { env } from "../../config/env.js";
 import { confirmGlobalReservation } from "../ai/ai.service.js";
 import { pool } from "../../config/db.js";
@@ -424,4 +425,20 @@ export async function updateHandoffController(req, res, next) {
   } catch (error) {
     next(error);
   }
+}
+
+
+export async function getGeneralAttentionController(_req, res, next) {
+  try {
+    return res.json({ success: true, data: await getGeneralAttention() });
+  } catch (error) { next(error); }
+}
+export async function setGeneralAttentionController(req, res, next) {
+  try {
+    const mode = req.body?.mode;
+    if (!["manual", "ai"].includes(mode)) {
+      return res.status(400).json({ success: false, message: "El modo debe ser manual o ai." });
+    }
+    return res.json({ success: true, data: await setGeneralAttention(mode) });
+  } catch (error) { next(error); }
 }

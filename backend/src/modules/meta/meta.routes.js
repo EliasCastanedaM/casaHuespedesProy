@@ -2,6 +2,8 @@ import { Router } from "express";
 import { requireAdminAuth, requireAdminRole } from "../../middlewares/authMiddleware.js";
 import {
   listConversationsController,
+  getGeneralAttentionController,
+  setGeneralAttentionController,
   dashboardController,
   updateResolvedController,
   listHandoffsController,
@@ -43,6 +45,8 @@ router.patch(
 );
 
 router.get("/conversations/dashboard", requireAdminAuth, dashboardController);
+router.get("/conversations/general-attention", requireAdminAuth, getGeneralAttentionController);
+router.patch("/conversations/general-attention", requireAdminAuth, requireAdminRole, setGeneralAttentionController);
 router.get("/conversations", requireAdminAuth, listConversationsController);
 router.get(
   "/conversations/:channel/:externalUserId/messages",

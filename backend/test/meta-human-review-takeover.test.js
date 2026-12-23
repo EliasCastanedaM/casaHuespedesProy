@@ -72,3 +72,29 @@ test("si nadie tomó el chat, la IA todavía solicita revisión y envía su avis
   assert.equal(result.status, "replied");
   assert.deepEqual(events, ["handoff", "send", "record", "complete"]);
 });
+
+
+test("a general mode change suppresses an automatic reply generated before it", async () => {
+  let reads = 0, sent = 0, completed = 0;
+  const result = await processMetaMessage(incoming, deps({
+    getGeneralAttention: async () => ++reads === 1
+      ? { mode: "ai", updated_at: "before" }
+      : { mode: "manual", updated_at: "after" },
+    sendReply: async () => { sent++; throw new Error("Must not send"); },
+    complete: async () => { completed++; },
+  }));
+  assert.equal(result.status, "general_attention_changed");
+  assert.equal(sent, 0);
+  assert.equal(completed, 1);
+});
+
+test("unchanged general manual default permits a conversation explicitly returned to AI", async () => {
+  let sent = 0;
+  const result = await processMetaMessage(incoming, deps({
+    getGeneralAttention: async () => ({ mode: "manual", updated_at: "same" }),
+    getHandoff: async () => false,
+    sendReply: async () => { sent++; return { messages: [{ id: "wamid.test" }] }; },
+  }));
+  assert.equal(result.status, "replied");
+  assert.equal(sent, 1);
+});

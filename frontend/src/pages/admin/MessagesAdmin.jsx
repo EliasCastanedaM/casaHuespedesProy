@@ -126,6 +126,10 @@ export default function MessagesAdmin() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [generalMode, setGeneralMode] = useState(null);
+  const [generalNotice, setGeneralNotice] = useState("");
+  const [generalError, setGeneralError] = useState("");
+  const generalRequestSequence = useRef(0);
   const [error, setError] = useState("");
   const listSequence = useRef(0);
   const messageSequence = useRef(0);
@@ -149,6 +153,14 @@ export default function MessagesAdmin() {
   }, [search]);
 
   const loadDashboard = useCallback(async () => {
+    const sequence = ++generalRequestSequence.current;
+    void api.get("/meta/conversations/general-attention").then((response) => {
+      if (sequence !== generalRequestSequence.current) return;
+      const mode = response.data?.data?.mode;
+      setGeneralMode(["ai", "manual"].includes(mode) ? mode : null);
+    }).catch(() => {
+      if (sequence === generalRequestSequence.current) setGeneralMode(null);
+    });
     try {
       const response = await api.get("/meta/conversations/dashboard");
       if (response.data?.data) setDashboard(response.data.data);
@@ -297,6 +309,31 @@ export default function MessagesAdmin() {
     setChannel(next);
     setStatusFilter("all");
     setSearch("");
+  }
+
+  async function changeGeneralMode(mode) {
+    if (saving || generalMode === null) return;
+    const message = mode === "manual"
+      ? "¿Pasar todas las conversaciones de WhatsApp, Instagram y Facebook a atención manual? Los chats nuevos también comenzarán en manual. No se enviarán mensajes por este cambio."
+      : "¿Reactivar la IA para todas las conversaciones de WhatsApp, Instagram y Facebook, incluso las que atiende el equipo humano? Los chats nuevos comenzarán con IA. Revisa antes las consultas pendientes.";
+    if (!window.confirm(message)) return;
+    setSaving(true);
+    setGeneralNotice("");
+    setGeneralError("");
+    ++generalRequestSequence.current;
+    try {
+      const response = await api.patch("/meta/conversations/general-attention", { mode });
+      const updated = response.data?.data;
+      ++generalRequestSequence.current;
+      setGeneralMode(updated.mode);
+      setGeneralNotice(`Modo general actualizado. Conversaciones modificadas: ${updated.changed}.`);
+      await Promise.all([loadDashboard(), loadConversations({ quiet: true })]);
+    } catch (requestError) {
+      setGeneralError(requestError.response?.data?.message || "No se pudo cambiar el modo general.");
+      await loadDashboard();
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function toggleMode() {
@@ -472,6 +509,29 @@ export default function MessagesAdmin() {
             className="inline-flex items-center gap-2 border border-[#c8bca8] bg-white px-4 py-2 text-sm font-bold hover:bg-[#fbf6ec]">
             <RefreshCw size={15} /> Actualizar
           </button>
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-[#ded4c4] bg-white p-4">
+          <div>
+            <p className="text-sm font-bold">Control general de atención</p>
+            <p className="mt-1 text-xs text-[#52636a]">
+              Modo de nuevos chats: {generalMode === "manual" ? "Manual" : generalMode === "ai" ? "IA" : "No disponible"}. Afecta a todos los canales, sin borrar el historial.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={saving || generalMode === null}
+              onClick={() => void changeGeneralMode("manual")}
+              className="inline-flex items-center gap-2 border border-[#c8bca8] bg-white px-4 py-2 text-sm font-bold hover:bg-[#fbf6ec] disabled:opacity-50">
+              <Headphones size={16} /> Manual para todos
+            </button>
+            <button type="button" disabled={saving || generalMode === null}
+              onClick={() => void changeGeneralMode("ai")}
+              className="inline-flex items-center gap-2 bg-[#003647] px-4 py-2 text-sm font-bold text-white hover:bg-[#075065] disabled:opacity-50">
+              <Bot size={16} /> IA para todos
+            </button>
+          </div>
+          {generalNotice && <p role="status" className="w-full text-sm text-[#235e46]">{generalNotice}</p>}
+          {generalError && <p role="alert" className="w-full text-sm text-red-800">{generalError}</p>}
         </div>
 
         {error && (

@@ -4,6 +4,7 @@ import { consultationEnabled } from "../ai/ai.consultation.js";
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
 import crypto from "node:crypto";
+import { getGeneralAttention } from "./meta.attention.js";
 import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation, validSocialBrochureInbound, socialBrochurePayload } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
 import { pool } from "../../config/db.js";
@@ -1677,6 +1678,25 @@ export async function processMetaMessage(message, overrides = {}) {
   const incomingId = typeof claimed === "object" ? claimed.id : null;
 
   try {
+    // A bulk attention change invalidates a turn already being generated.
+    // Check again before every actual Meta send, including retries and parts.
+    // An HTTP request already accepted by Meta cannot be recalled.
+    const readGeneral = overrides.getGeneralAttention ??
+      (mockedPersistence ? null : () => getGeneralAttention(dependencies.db));
+    const generalAttention = readGeneral ? await readGeneral() : null;
+    if (readGeneral) {
+      const send = dependencies.sendReply;
+      dependencies.sendReply = async (...args) => {
+        const current = await readGeneral();
+        if (current.mode !== generalAttention.mode ||
+            String(current.updated_at) !== String(generalAttention.updated_at)) {
+          throw Object.assign(new Error("El modo general cambió durante el turno."), {
+            code: "META_GENERAL_ATTENTION_CHANGED", nonRetryable: true,
+          });
+        }
+        return send(...args);
+      };
+    }
     if (incomingId && consultationEnabled() &&
         (!mockedPersistence || overrides.supersededTurn) &&
         await (overrides.supersededTurn ?? supersededConsultationTurn)(message,incomingId,dependencies.db)) {
@@ -1689,7 +1709,7 @@ export async function processMetaMessage(message, overrides = {}) {
         // Un operador pudo contestar desde WhatsApp Business o el panel
         // durante la caída. No recuperar respuestas automáticas bajo handoff.
         if (await dependencies.getHandoff(message.channel, message.externalUserId) &&
-            existingOutgoing.content !== HUMAN_ASSISTANCE_REPLY) {
+            (existingOutgoing.content !== HUMAN_ASSISTANCE_REPLY || generalAttention?.mode === "manual")) {
           await dependencies.complete(message);
           return { status: "handoff_active_during_recovery" };
         }
@@ -1907,6 +1927,10 @@ export async function processMetaMessage(message, overrides = {}) {
 
     return { status: "replied" };
   } catch (error) {
+    if (error?.code === "META_GENERAL_ATTENTION_CHANGED") {
+      await dependencies.complete(message);
+      return { status: "general_attention_changed" };
+    }
     await dependencies.release(message, error);
     throw error;
   }
