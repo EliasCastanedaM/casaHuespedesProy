@@ -14,6 +14,8 @@ export function brochureConfig(source = process.env, channel = "whatsapp") {
 export function explicitBrochureRequest(value) {
   const text = normalize(value);
   if (/\b(?:no|nunca|deja de)\s+(?:me\s+)?(?:mandes|envies|quiero|necesito|enviar|mandar)\b/.test(text)) return false;
+  // Additional information is an explicit opt-in; a greeting or ordinary rate query is not.
+  if (/\b(?:mas\s+(?:informacion|info|detalles)|informacion\s+(?:adicional|detallada)|more\s+(?:information|info|details))\b/.test(text)) return true;
   return /\b(?:revista|folleto|brochure|catalogo|pdf)\b/.test(text) &&
     (/\b(?:envia\w*|manda\w*|comparte\w*|pasa\w*|quiero|deseo|necesito|puedes|tienes|tienen|ver|descargar|send|share)\b/.test(text) ||
       /^(?:la |el )?(?:revista|folleto|brochure|catalogo|pdf)[?!. ]*$/.test(text));
@@ -49,13 +51,12 @@ export function socialBrochurePayload(channel, externalUserId, config) {
     message:{attachment:{type:"file",payload:{url:config.url}}}
   };
 }
-// A direct inquiry starts a new session after 24 hours of inactivity.
-// Each distinct standalone greeting that gets a welcome also gets the brochure, regardless of elapsed time.
-// Explicit requests are independent; the same inbound event cannot send twice.
+// Send only after an explicit request for the brochure or additional information.
+// Requests are independent; the same inbound event cannot send twice.
 // An uncertain prior attempt is not replayed automatically.
 export async function claimBrochure({db, message, primaryId, config, explicit, greeting = false}) {
   const channel = message.channel || "whatsapp";
-  if (!BROCHURE_CHANNELS.has(channel) || !db?.connect || !primaryId) return null;
+  if (!explicit || !BROCHURE_CHANNELS.has(channel) || !db?.connect || !primaryId) return null;
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -90,7 +91,7 @@ export async function claimBrochure({db, message, primaryId, config, explicit, g
          AND incoming.direction='incoming' AND incoming.meta_message_id=$3`,
       [message.externalUserId, primaryId, message.messageId, channel]);
     const state = rows[0];
-    if (!state || state.already_claimed || (!explicit && !greeting && state.continuing_conversation)) {
+    if (!state || state.already_claimed) {
       await client.query("COMMIT");
       return null;
     }
