@@ -8,8 +8,8 @@ test("feature disabled by default; requires public HTTPS URL",()=>{
  assert.ok(config);
 });
 test("explicit request and negative cases",()=>{
- for(const text of ["Envíame la revista","¿Tienen un PDF?","folleto","Pásame el catálogo"]) assert.equal(explicitBrochureRequest(text),true,text);
- for(const text of ["Hola","Gracias","No quiero la revista","No me envíes el PDF","¿Cuánto cuesta?"]) assert.equal(explicitBrochureRequest(text),false,text);
+ for(const text of ["Envíame la revista","¿Tienen un PDF?","folleto","Pásame el catálogo","Quiero más información","¿Me brindas más info?","Más detalles por favor","Información adicional","Can I get more information?"]) assert.equal(explicitBrochureRequest(text),true,text);
+ for(const text of ["Hola","Gracias","No quiero la revista","No me envíes el PDF","¿Cuánto cuesta?","Buenos días","Hola, ¿hay habitaciones?","No quiero más información","No me envíes más detalles","No necesito información adicional"]) assert.equal(explicitBrochureRequest(text),false,text);
 });
 test("requires fresh signed-message sender identity and WhatsApp text",()=>{
  const now=Date.now(), m={channel:"whatsapp",messageType:"text",externalUserId:"51900000000",phoneNumberId:"123",timestamp:String(Math.floor(now/1000))};
@@ -24,11 +24,11 @@ test("native document payload",()=>{
  assert.equal(payload.type,"document"); assert.equal(payload.document.link,config.url);
  assert.match(payload.document.filename,/\.pdf$/);
 });
-test("conversation-start and explicit-request rules with durable deduplication",async()=>{
+test("explicit-request rules with durable deduplication",async()=>{
  const config = brochureConfig({WHATSAPP_BROCHURE_ENABLED:"true",WHATSAPP_BROCHURE_URL:"https://example.org/revista.pdf"});
  const message={externalUserId:"test-user",messageId:"wamid.test"};
  for(const [state,explicit,expected] of [
-   [{continuing_conversation:false,already_claimed:false},false,true],
+   [{continuing_conversation:false,already_claimed:false},false,false],
    [{continuing_conversation:true,already_claimed:false},false,false],
    [{continuing_conversation:true,already_claimed:false},true,true],
    [{continuing_conversation:false,already_claimed:true},true,false],
@@ -39,15 +39,17 @@ test("conversation-start and explicit-request rules with durable deduplication",
    const result=await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit});
    assert.equal(Boolean(result),expected);
    assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO meta_messages")),expected);
-   assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test","whatsapp"]);
-   assert.ok(calls.find(([sql])=>sql.includes("INTERVAL '24 hours'")));
+   if (explicit) {
+     assert.deepEqual(calls.find(([sql])=>sql.includes("SELECT primary_reply"))[1],["test-user",1,"wamid.test","whatsapp"]);
+     assert.ok(calls.find(([sql])=>sql.includes("INTERVAL '24 hours'")));
+   } else assert.equal(calls.length,0);
  }
 });
 
-test("every distinct greeting receives the brochure even within an active conversation",async()=>{
+test("greetings never send a brochure without an explicit request",async()=>{
  for(const [greeting,continuing,claimed,expected] of [
-   [true,true,false,true],[true,false,false,true],[true,true,true,false],
-   [false,true,false,false],[false,false,false,true]
+   [true,true,false,false],[true,false,false,false],[true,true,true,false],
+   [false,true,false,false],[false,false,false,false]
  ]) {
    const client={query:async(sql,params)=>{
      if(sql.includes("SELECT primary_reply")) {
@@ -100,7 +102,7 @@ test("claims and session lookups remain isolated by channel",async()=>{
      if(sql.includes("INSERT INTO")) {assert.equal(params[3],channel);return {rows:[{id:42}]};}
      return {rows:[]};
    },release(){}};
-   assert.ok(await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit:false,greeting:true}));
+   assert.ok(await claimBrochure({db:{connect:async()=>client},message,primaryId:1,config,explicit:true,greeting:false}));
    const db={query:async(sql,params)=>{assert.equal(params[3],channel);return {rows:[{new_conversation:true}]};}};
    assert.equal(await isNewBrochureConversation(db,message,1),true);
  }
