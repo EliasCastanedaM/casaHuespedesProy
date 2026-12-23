@@ -15,7 +15,11 @@ export function explicitBrochureRequest(value) {
   const text = normalize(value);
   if (/\b(?:no|nunca|deja de)\s+(?:me\s+)?(?:mandes|envies|quiero|necesito|enviar|mandar)\b/.test(text)) return false;
   // Additional information is an explicit opt-in; a greeting or ordinary rate query is not.
-  if (/\b(?:mas\s+(?:informacion|info|detalles)|informacion\s+(?:adicional|detallada)|more\s+(?:information|info|details))\b/.test(text)) return true;
+  const additionalInfo = /\b(?:mas\s+(?:informacion|info|detalles)|informacion\s+(?:adicional|detallada)|more\s+(?:information|info|details))\b/;
+  const infoRequest = /\b(?:quiero|quisiera|deseo|necesito|gustaria|puedes|podrias|pueden|podrian|puede|brinda\w*|envia\w*|manda\w*|comparte\w*|pasa\w*|dame|por favor|please|want|need|can i|could i|can you|could you)\b/;
+  const bareInfoRequest = /^(?:[\s¡¿!?,.]*)(?:(?:hola|buenas|buenos dias|buenas tardes|buenas noches)[\s¡¿!?,.]+)?(?:mas\s+(?:informacion|info|detalles)|informacion\s+(?:adicional|detallada)|more\s+(?:information|info|details))\b/;
+  if (additionalInfo.test(text) && !/\bno\s+(?:tengo|tenemos|hay|me interesa|me hace falta|hace falta|requiero)\b/.test(text) &&
+      (infoRequest.test(text) || bareInfoRequest.test(text))) return true;
   return /\b(?:revista|folleto|brochure|catalogo|pdf)\b/.test(text) &&
     (/\b(?:envia\w*|manda\w*|comparte\w*|pasa\w*|quiero|deseo|necesito|puedes|tienes|tienen|ver|descargar|send|share)\b/.test(text) ||
       /^(?:la |el )?(?:revista|folleto|brochure|catalogo|pdf)[?!. ]*$/.test(text));
