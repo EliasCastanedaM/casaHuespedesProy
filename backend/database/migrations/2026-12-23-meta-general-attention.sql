@@ -1,12 +1,20 @@
 -- Control general de atención: persistencia del modo para nuevos chats.
 -- No modifica reservas, mensajes ni estados de resolución.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS public.meta_attention_settings (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   manual_default boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO public.meta_attention_settings(singleton) VALUES (true)
+-- Preserve the preexisting default (production currently starts chats in manual).
+INSERT INTO public.meta_attention_settings(singleton, manual_default)
+SELECT true, COALESCE((
+  SELECT pg_get_expr(d.adbin, d.adrelid) IN ('true', 'TRUE', 'true::boolean', '''true''::boolean')
+  FROM pg_catalog.pg_attrdef d
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+  WHERE d.adrelid = 'public.meta_conversations'::regclass AND a.attname = 'handoff_active'
+), false)
 ON CONFLICT (singleton) DO NOTHING;
 ALTER TABLE public.meta_attention_settings ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.meta_attention_settings FROM anon, authenticated;
