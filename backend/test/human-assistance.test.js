@@ -56,47 +56,39 @@ function fixture(channel) {
 }
 
 for (const channel of ["whatsapp", "instagram", "facebook"]) {
-  test(`${channel}: ofrece continuar una vez y deriva a Pepe cuando el huésped insiste`, async () => {
+  test(`${channel}: una solicitud humana activa el modo manual y responde con el mensaje actualizado`, async () => {
     const f = fixture(channel);
-    assert.equal((await f.turn("Quiero hablar con una persona")).status, "human_assistance_offered");
-    assert.equal(f.sent[0], HUMAN_ASSISTANCE_OFFER);
-    assert.equal(f.handoff(), false);
-    await f.turn("¿Cuáles son las tarifas?");
-    assert.deepEqual(f.generated, ["¿Cuáles son las tarifas?"]);
-    assert.equal((await f.turn("Prefiero un asesor humano")).status, "handoff_requested");
-    assert.equal(f.sent.at(-1), HUMAN_ASSISTANCE_REPLY);
-    assert.match(f.sent.at(-1), /señor Pepe, dueño del hotel, al \+51 943 030 098/);
-    assert.equal(f.outbox.filter((row) => row.content === HUMAN_ASSISTANCE_OFFER).length, 1);
+    assert.equal((await f.turn("Quiero hablar con una persona")).status, "handoff_requested");
+    assert.equal(f.sent[0], HUMAN_ASSISTANCE_REPLY);
+    assert.match(f.sent[0], /en unos minutos.*asesor/i);
+    assert.match(f.sent[0], /\\+51 901 551 287/);
     assert.equal(f.handoff(), true);
+    assert.deepEqual(f.generated, []);
     const sentBefore = f.sent.length;
     assert.equal((await f.turn("Hola")).status, "handoff_active");
     assert.equal(f.sent.length, sentBefore);
   });
 
-  test(`${channel}: aceptar el contacto con Sí entrega el número y pausa el chat`, async () => {
+  test(`${channel}: la solicitud humana no necesita una confirmación adicional`, async () => {
     const f = fixture(channel);
     await f.turn("Necesito un asesor humano");
-    await f.turn("Sí, por favor");
-    assert.deepEqual(f.sent, [HUMAN_ASSISTANCE_OFFER, HUMAN_ASSISTANCE_REPLY]);
+    assert.deepEqual(f.sent, [HUMAN_ASSISTANCE_REPLY]);
     assert.equal(f.handoff(), true);
     assert.deepEqual(f.generated, []);
   });
 
-  test(`${channel}: si prefiere seguir con la IA, conserva el chat y no vuelve a ofrecer`, async () => {
+  test(`${channel}: los mensajes posteriores quedan pendientes del asesor`, async () => {
     const f = fixture(channel);
     await f.turn("Quiero hablar con una persona");
-    await f.turn("No, gracias");
-    assert.equal(f.sent.at(-1), SPECIFIC_INQUIRY_REPLY);
-    assert.equal(f.handoff(), false);
-    await f.turn("Quiero hablar con una persona");
-    assert.equal(f.sent.at(-1), HUMAN_ASSISTANCE_REPLY);
-    assert.equal(f.sent.filter((reply) => reply === HUMAN_ASSISTANCE_OFFER).length, 1);
+    const sentBefore = f.sent.length;
+    assert.equal((await f.turn("No, gracias")).status, "handoff_active");
+    assert.equal(f.sent.length, sentBefore);
+    assert.equal(f.handoff(), true);
   });
 }
 
-test("Sí y No fuera de la invitación conservan su significado en la conversación", async () => {
+test("Sí y No fuera de una solicitud humana conservan su significado en la conversación", async () => {
   const f = fixture("whatsapp");
-  await f.turn("Quiero hablar con una persona");
   await f.turn("¿Aceptan mascotas?");
   await f.turn("Sí");
   await f.turn("No");
@@ -136,29 +128,26 @@ test("la entrega interrumpida recupera la misma invitación sin convertirla en u
   })), /temporal/);
   assert.equal(f.outbox.length, 1);
   assert.equal((await processMetaMessage(incoming, f.dependencies(501))).status, "replied_recovered");
-  assert.deepEqual(f.sent, [HUMAN_ASSISTANCE_OFFER]);
+  assert.deepEqual(f.sent, [HUMAN_ASSISTANCE_REPLY]);
   assert.equal(f.outbox.length, 1);
-  assert.equal(f.handoff(), false);
+  assert.equal(f.handoff(), true);
 });
 
-test("el teléfono solicitado se puede recuperar aunque la IA ya esté pausada", async () => {
+test("una conversación manual ignora nuevos mensajes del huésped hasta que responda el asesor", async () => {
   const f = fixture("whatsapp");
   await f.turn("Necesito un asesor humano");
-  const incoming = f.incoming("Sí", 502);
-  await assert.rejects(processMetaMessage(incoming, f.dependencies(502, {
-    sendReply: async () => { throw new Error("temporal"); },
-  })), /temporal/);
+  const sentBefore = f.sent.length;
+  assert.equal((await f.turn("Sí")).status, "handoff_active");
   assert.equal(f.handoff(), true);
-  assert.equal((await processMetaMessage(incoming, f.dependencies(502))).status, "replied_recovered");
-  assert.equal(f.sent.at(-1), HUMAN_ASSISTANCE_REPLY);
-  assert.equal(f.outbox.length, 2);
+  assert.equal(f.sent.length, sentBefore);
+  assert.equal(f.outbox.length, 1);
 });
 
 test("las instrucciones y la revisión humana usan el contacto aprobado del dueño", () => {
   const prompt = buildHotelAssistantPrompt();
   assert.ok(prompt.includes(HUMAN_ASSISTANCE_OFFER));
   assert.ok(prompt.includes(HUMAN_ASSISTANCE_REPLY));
-  assert.match(humanReviewReply("reserva con mascota"), /\+51 943 030 098/);
+  assert.match(humanReviewReply("reserva con mascota"), /\+51 901 551 287/);
   assert.equal(isHumanAssistanceRequest("No quiero un asesor humano"), false);
   assert.equal(isHumanAssistanceRequest("No quiero IA, quiero un humano"), true);
   assert.equal(isHumanAssistanceRequest("Quiero hablar algo específico"), false);
