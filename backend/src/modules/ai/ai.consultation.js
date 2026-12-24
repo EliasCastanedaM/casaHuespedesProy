@@ -1,3 +1,4 @@
+import { welcomeLinks } from "./ai.welcome-links.js";
 import { WEB_SEASON } from "../rooms/webSeasonPricing.js";
 // Reference rates only; never use these for transactional bookings.
 export const REFERENCE_RATES = Object.freeze([
@@ -12,7 +13,7 @@ export const consultationEnabled=(config=process.env)=>
   config.NODE_ENV==="production" || config.RENDER==="true" || config.CHP_CONSULTATION_ONLY==="true";
 export const REFERENCE_NOTICE="Tarifas referenciales por noche, sujetas a confirmación del administrador según fechas y disponibilidad.";
 export const MANUAL_REPLY="Con gusto. 😊 El administrador de Casa Huéspedes Pimentel puede verificar la disponibilidad y gestionar tu solicitud por este mismo chat. No se ha realizado ninguna reserva nueva.";
-export const CONSULTATION_WELCOME="¡Hola! 👋 Bienvenido(a) a Casa Huéspedes Pimentel. 🌊☀️\n\nSoy tu asistente virtual y estoy aquí para ayudarte a planificar una estancia agradable con nosotros.\n\nPuedo brindarte información sobre:\n\n🛏️ Habitaciones y tarifas.\n📅 Consultas de disponibilidad.\n🏨 Servicios y comodidades.\n📍 Ubicación y cómo llegar.\n📋 Horarios y políticas del hospedaje.\n🌴 Lugares turísticos y actividades en Pimentel.\n\n📖 Si deseas más información, puedes pedirme nuestra revista informativa en PDF para conocer el hospedaje y sus instalaciones.\n\n¿En qué puedo ayudarte hoy? 😊";
+export const CONSULTATION_WELCOME="¡Hola! 👋 Bienvenido a Casa Huéspedes Pimentel. 🌊☀️\n\n¡Qué gusto tenerte por aquí! Soy tu asistente virtual y estaré encantado de ayudarte a planificar una estadía especial en Pimentel.\n\nPuedo ayudarte con:\n🛏️ Habitaciones, precios y recomendaciones.\n📸 Fotos y nuestra revista informativa en PDF.\n🏨 Servicios, horarios y políticas del hospedaje.\n📍 Ubicación y lugares turísticos.\n\nSi deseas consultar disponibilidad o realizar una reserva, puedo comunicarte con un asesor personal.\n\nCuéntame, ¿en qué puedo ayudarte hoy? 😊"+welcomeLinks("es");
 const clean=value=>String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 const info=reply=>({reply,responseId:null,deterministic:true,mode:"consultation_information"});
 export const manualConsultation=(reply=MANUAL_REPLY)=>({...info(reply),mode:"human_review_required"});
