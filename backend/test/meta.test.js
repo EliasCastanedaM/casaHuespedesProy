@@ -636,7 +636,7 @@ test("la primera solicitud humana activa el modo manual y no llama a la IA", asy
   assert.equal(result.status, "handoff_requested");
   assert.equal(handoff.active, true);
   assert.match(sentReply, /en unos minutos.*asesor/i);
-  assert.match(sentReply, /\\+51 901 551 287/);
+  assert.ok(sentReply.includes("+51 901 551 287"));
   assert.equal(aiCalls, 0);
 });
 
