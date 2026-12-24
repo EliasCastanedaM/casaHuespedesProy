@@ -1825,6 +1825,11 @@ export async function processMetaMessage(message, overrides = {}) {
         const handoff = acceptedContact || (humanRequested && contact.offered);
         if (handoff) {
           await dependencies.setHandoff(message.channel, message.externalUserId, true);
+          try {
+            await dependencies.notifyHumanAssistance(message);
+          } catch (error) {
+            console.error("No se pudo enviar el aviso de atención humana:", error?.message || "error");
+          }
         }
         const reply = handoff ? HUMAN_ASSISTANCE_REPLY
           : continueWithAi && !humanRequested ? SPECIFIC_INQUIRY_REPLY
