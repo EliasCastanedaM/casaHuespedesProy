@@ -1,3 +1,4 @@
+import RateNotice from "../../components/RateNotice";
 import { webBookingEstimate } from "../../services/webSeasonPricing";
 import "./Home.css";
 import "./Booking.css";
@@ -553,6 +554,7 @@ export default function Booking() {
                   <span>{quote.mixed_rates ? "Promedio por noche" : "Precio por noche"}</span>
                   <strong>{formatMoney(quote.price_per_night)}</strong>
                 </div>
+                <RateNotice />
                 <div className="booking-summary-row">
                   <span>Noches</span>
                   <strong>{nights}</strong>

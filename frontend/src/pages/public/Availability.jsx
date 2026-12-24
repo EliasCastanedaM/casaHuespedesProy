@@ -1,3 +1,4 @@
+import RateNotice from "../../components/RateNotice";
 import "./Home.css";
 import "./Availability.css";
 
@@ -147,7 +148,7 @@ export default function Availability() {
           <p>
             Indica cuándo vienes y cuántas personas se hospedarán. Después de
             consultar te mostraremos las categorías disponibles, su imagen
-            referencial y el precio vigente por noche.
+            referencial y el precio estimado por noche.
           </p>
 
           <form onSubmit={handleSubmit} className="availability-search-card">
@@ -292,6 +293,7 @@ export default function Availability() {
                             </div>
                           </div>
 
+                          <RateNotice />
                           {category.seasonal_nights > 0 && <p className="availability-reference-note">Tarifa de temporada con desayuno e IGV incluidos en las {category.seasonal_nights} noche(s) de temporada. {category.mixed_rates && "El total combina las tarifas según cada fecha."}</p>}
                           <p className="availability-reference-note">
                             Imagen referencial de una habitación de esta categoría.

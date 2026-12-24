@@ -1,3 +1,4 @@
+import RateNotice from "../../components/RateNotice";
 import { seasonVisible, seasonLabel } from "../../services/webSeasonPricing";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -608,10 +609,10 @@ export default function RoomDetail() {
                 Habitación {category.name}
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-gray-600">
-                Selecciona tus fechas para comprobar disponibilidad y conocer el importe exacto.
+                Selecciona tus fechas para comprobar disponibilidad y ver el precio estimado.
               </p>
 
-              {seasonVisible(category.web_season_offer) && <div className="mt-4 rounded-2xl bg-[#f4eadc] p-4"><p className="font-bold">Tarifa de temporada</p><strong className="text-2xl">{formatMoney(category.web_season_offer.price_per_night)}</strong> / noche<p className="text-xs mt-1">{seasonLabel}</p><p className="text-sm font-bold mt-1">Desayuno e IGV incluidos</p></div>}
+              {seasonVisible(category.web_season_offer) && <div className="mt-4 rounded-2xl bg-[#f4eadc] p-4"><p className="font-bold">Tarifa de temporada</p><strong className="text-2xl">{formatMoney(category.web_season_offer.price_per_night)}</strong> / noche<p className="text-xs mt-1">{seasonLabel}</p><p className="text-sm font-bold mt-1">Desayuno e IGV incluidos</p><RateNotice /></div>}
               <div className="mt-5 space-y-3 border-y border-[#eadfce] py-5 text-sm">
                 <div className="flex justify-between gap-4">
                   <span className="text-gray-500">Categoría</span>
@@ -738,6 +739,7 @@ export default function RoomDetail() {
                         </div>
                       </div>
 
+                      <RateNotice />
                       {availabilityResult.seasonal_nights > 0 && <p className="mt-3 text-xs">Desayuno e IGV incluidos en las noches de temporada. {availabilityResult.mixed_rates && "El total combina las tarifas de cada fecha."}</p>}
                       <button
                         type="button"
