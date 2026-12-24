@@ -22,7 +22,7 @@ async function previousTurn(message,incomingId,db){
 const delivered=prior=>prior?.author==="assistant"&&["sent","delivered","read"].includes(prior.status)&&Date.now()-Date.parse(prior.created_at)<=86400000;
 // A question about services must not erase an ongoing availability preparation.
 // Search only this exchange, stopping at a fresh greeting, decline or admin reply.
-export async function activePreparation(message,incomingId,db=pool){
+export async function activePreparation(message,incomingId,db=pool,{includeSoft=false}={}){
  const rows=(await db.query(`SELECT id,author,content,status,created_at FROM public.meta_messages
    WHERE channel=$1 AND external_user_id=$2 AND id<$3 AND message_type='text'
      AND author<>'system' AND created_at>=now()-interval '24 hours'
@@ -31,7 +31,7 @@ export async function activePreparation(message,incomingId,db=pool){
    ORDER BY id DESC LIMIT 40`,[message.channel,message.externalUserId,incomingId])).rows;
  for(const row of rows){
   if(row.author==="admin"||(row.author==="client"&&(greeting(row.content)||decline(row.content))))return false;
-  if(delivered(row)&&(String(row.content??"").includes(PREPARE)||hasOffer(row.content)))return true;
+  if(delivered(row)&&(String(row.content??"").includes(PREPARE)||hasOffer(row.content)||(includeSoft&&String(row.content??"").includes(SOFT_OFFER))))return true;
  }
  return false;
 }
@@ -103,10 +103,7 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const offered=offerForAnswer(message.text,reply);
  if(decline(message.text)||greeting(message.text))return reply;
  if(directInterest(message.text)&&!purePriceOrInfo(message.text))return prepareInterestOffer(message,incomingId,reply,db);
- if(hasOffer(offered)&&!await activePreparation(message,incomingId,db)){
-  const prior=await previousTurn(message,incomingId,db);
-  if(!String(prior?.content??"").includes(SOFT_OFFER))return reply+"\n\n"+SOFT_OFFER;
- }
+ if(hasOffer(offered)&&!await activePreparation(message,incomingId,db,{includeSoft:true}))return reply+"\n\n"+SOFT_OFFER;
  return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
