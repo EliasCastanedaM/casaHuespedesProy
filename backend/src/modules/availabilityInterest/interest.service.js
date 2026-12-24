@@ -1,3 +1,4 @@
+import {localized, variants} from "../ai/guest-language.js";
 import { loadHumanAssistanceEmail } from "../meta/meta.human-assistance-email.js";
 import {pool} from "../../config/db.js";
 import {env} from "../../config/env.js";
@@ -32,13 +33,24 @@ export async function activePreparation(message,incomingId,db=pool,{includeSoft=
    ORDER BY id DESC LIMIT 40`,[message.channel,message.externalUserId,incomingId])).rows;
  for(const row of rows){
   if(row.author==="admin"||(row.author==="client"&&(greeting(row.content)||decline(row.content))))return false;
-  if(delivered(row)&&(String(row.content??"").includes(PREPARE)||hasOffer(row.content)||(includeSoft&&String(row.content??"").includes(SOFT_OFFER))))return true;
+  if(delivered(row)&&([PREPARE,...variants("ask")].some(v=>row.content?.includes(v))||hasOffer(row.content)||(includeSoft&&[SOFT_OFFER,...variants("soft")].some(v=>row.content?.includes(v)))))return true;
  }
  return false;
 }
-function preparedReply(facts,reply=""){
+function preparedReply(facts,reply="",lang="es"){
  const base=String(reply??"").split(INVITE).join("").trim();
  const needs=missing(facts);
+ const labels=localized(lang,"labels");
+ if(labels){
+  const fields=localized(lang,"fields");
+  const room=facts.room_name?.startsWith("Sin preferencia")?
+    ({en:"No preference",pt:"Sem preferência",fr:"Sans préférence"})[lang]:facts.room_name;
+  const values=[room,facts.dates_text,facts.guests_text,facts.preferences_text];
+  const summary=needs.length
+    ? localized(lang,"ask")+needs.map(v=>fields[v.includes("habitación")?0:v.includes("fechas")?1:v.includes("adultos")?2:3]).join(", ")+"."
+    : [labels[0],...values.map((v,i)=>v?"• "+labels[i+1]+": "+v:"").filter(Boolean),"",localized(lang,"invite")].join("\n");
+  return [base,summary].filter(Boolean).join("\n\n");
+ }
  const summary=needs.length
    ? PREPARE+needs.join(", ")+". "+(!facts.room_name?"Si aún no ha elegido habitación, puede indicar «sin preferencia».":"")
    : SUMMARY+"\n• Habitación: "+facts.room_name+"\n• Fechas: "+facts.dates_text+"\n• Huéspedes: "+facts.guests_text+(facts.preferences_text?"\n• Preferencias: "+facts.preferences_text:"")+"\n\n"+INVITE;
@@ -47,48 +59,50 @@ function preparedReply(facts,reply=""){
 export async function prepareInterestOffer(message,incomingId,reply="",db=pool){
  if(!enabled()||!incomingId||!channelOK(message.channel))return reply;
  const open=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND status IN ('new','in_attention') LIMIT 1",[message.channel,message.externalUserId])).rows.length;
- if(open)return String(reply??"").split(INVITE).join("").trim()||REGISTERED;
- return preparedReply(await recentFacts(message,incomingId,db),reply);
+ if(open)return String(reply??"").split(INVITE).join("").trim()||localized(message.lang,"registered",REGISTERED);
+ return preparedReply(await recentFacts(message,incomingId,db),reply,message.lang);
 }
 export async function interestTurn(message,incomingId,db=pool){
  if(!enabled()||!incomingId||!channelOK(message.channel)||message.messageType!=="text")return null;
+ const registered=localized(message.lang,"registered",REGISTERED);
+ const sent=localized(message.lang,"sent","Su solicitud ya fue enviada a nuestra administración. 😊");
  const key=[message.channel,message.externalUserId];
  const current=(await db.query("SELECT * FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" ORDER BY id DESC LIMIT 1",key)).rows[0];
  if(current){
   if(Number(incomingId)<Number(current.consent_message_id))return {skip:true};
-  if(Number(incomingId)===Number(current.consent_message_id))return result(current.notify_status==="sent"?"Su solicitud ya fue enviada a nuestra administración. 😊":current.status==="collecting"?preparedReply(current):REGISTERED);
+  if(Number(incomingId)===Number(current.consent_message_id))return result(current.notify_status==="sent"?sent:current.status==="collecting"?preparedReply(current,"",message.lang):registered);
   if(current.status==="collecting"){
    if(decline(message.text)){
     await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
-    return result("De acuerdo. 😊 Si tiene otra consulta sobre el hospedaje, puedo ayudarle.");
+    return result(localized(message.lang,"declined","De acuerdo. 😊 Si tiene otra consulta sobre el hospedaje, puedo ayudarle."));
    }
    const facts=extractFacts([message.text]);
    if(Object.keys(facts).length&&!hasQuestion(message.text)){
     const combined={...current,...facts};
     // A legacy incomplete consent is not a definitive confirmation of the completed summary.
     await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE id=$1 AND status='collecting'",[current.id]);
-    return result(preparedReply(combined));
+    return result(preparedReply(combined,"",message.lang));
    }
-   if(consent(message.text))return result(preparedReply(current));
+   if(consent(message.text))return result(preparedReply(current,"",message.lang));
    return null;
   }
-  if(consent(message.text))return result(current.notify_status==="sent"?"Su solicitud ya fue enviada a nuestra administración. 😊":REGISTERED);
+  if(consent(message.text))return result(current.notify_status==="sent"?sent:registered);
   return null;
  }
  if(consent(message.text)){
   const prior=await previousTurn(message,incomingId,db);
   const facts=await recentFacts(message,incomingId,db,false);
-  if(!delivered(prior)||!hasOffer(prior.content)||missing(facts).length||!prior.content.includes(preparedReply(facts)))
-    return result(preparedReply(facts,"Con gusto. 😊"));
+  if(!delivered(prior)||!hasOffer(prior.content)||missing(facts).length||!["es","en","fr","pt"].some(lang=>prior.content.includes(preparedReply(facts,"",lang))))
+    return result(preparedReply(facts,localized(message.lang,"labels")?"":"Con gusto. 😊",message.lang));
   const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
-  return result(REGISTERED);
+  return result(registered);
  }
  if(decline(message.text)){
-  if(await activePreparation(message,incomingId,db))return result("De acuerdo. 😊 Puede seguir consultándome sobre el hospedaje cuando lo desee.");
+  if(await activePreparation(message,incomingId,db))return result(localized(message.lang,"declined","De acuerdo. 😊 Puede seguir consultándome sobre el hospedaje cuando lo desee."));
   return null;
  }
- if(directInterest(message.text)&&!hasQuestion(message.text))return result(await prepareInterestOffer(message,incomingId,"Con gusto, puedo orientarle sobre su estadía. 😊",db));
- if(!hasQuestion(message.text)&&Object.keys(extractFacts([message.text])).length){
+ if(directInterest(message.text)&&!hasQuestion(message.text))return result(await prepareInterestOffer(message,incomingId,localized(message.lang,"labels")?"":"Con gusto, puedo orientarle sobre su estadía. 😊",db));
+ if(!hasQuestion(message.text)&&(Object.keys(extractFacts([message.text])).length || /\d+\s*(?:años|anos|ans|years old)/i.test(message.text))){
   if(await activePreparation(message,incomingId,db)){
    const previous=await recentFacts(message,incomingId,db,false), current=await recentFacts(message,incomingId,db,true);
    if(JSON.stringify(previous)!==JSON.stringify(current))return result(await prepareInterestOffer(message,incomingId,"",db));
@@ -104,7 +118,7 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const offered=offerForAnswer(message.text,reply);
  if(decline(message.text)||greeting(message.text))return reply;
  if(directInterest(message.text)&&!purePriceOrInfo(message.text))return prepareInterestOffer(message,incomingId,reply,db);
- if(hasOffer(offered)&&!await activePreparation(message,incomingId,db,{includeSoft:true}))return reply+"\n\n"+SOFT_OFFER;
+ if(hasOffer(offered)&&!await activePreparation(message,incomingId,db,{includeSoft:true}))return reply+"\n\n"+localized(message.lang,"soft",SOFT_OFFER);
  return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -189,8 +203,8 @@ async function drainEmailQueue(db,send,human){
    WHERE c.channel=s.channel AND c.external_user_id=s.external_user_id
      AND s.status IN ('new','in_attention') AND NOT c.handoff_active AND c.resolved_at IS NULL
      AND o.author='assistant' AND o.channel=s.channel AND o.external_user_id=s.external_user_id
-     AND position($3 in o.content)>0 AND m.author='client' AND m.channel=s.channel AND m.external_user_id=s.external_user_id
-     AND (c.handoff_resolved_at IS NULL OR c.handoff_resolved_at<=m.created_at)`,[row.id,id,INVITE]);
+     AND (position($3 in o.content)>0 OR EXISTS (SELECT 1 FROM unnest($4::text[]) AS v(invite) WHERE position(v.invite in o.content)>0)) AND m.author='client' AND m.channel=s.channel AND m.external_user_id=s.external_user_id
+     AND (c.handoff_resolved_at IS NULL OR c.handoff_resolved_at<=m.created_at)`,[row.id,id,INVITE,variants("invite")]);
   }catch(e){
    const status=e.retryable&&row.attempts<5?"pending":e.definitive?"failed":"uncertain";
    await db.query(`UPDATE ${table} SET notify_status=$2,last_error=$3,next_attempt_at=now()+($4::int*interval '1 minute'),locked_at=NULL,updated_at=now() WHERE id=$1 AND notify_status='sending'`,[row.id,status,e.history?"Historial no disponible":e.retryable?"Límite temporal del proveedor":e.definitive?"Proveedor rechazó el correo":"Confirmación de envío incierta",Math.min(30,2**row.attempts)]);
