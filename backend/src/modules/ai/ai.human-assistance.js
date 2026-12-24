@@ -16,17 +16,22 @@ function normalize(value) {
 
 export function isHumanAssistanceRequest(message) {
   const text = normalize(message);
+  if (/\b(?:no (?:quiero|necesito|deseo|busco|prefiero|me interesa)|sin|nao (?:quero|preciso)|(?:don't|do not) (?:want|need)|ne veux pas)\b.{0,36}\b(?:atencion humana|atencion personal(?:izada)?|human[oa]?|asesor|agente|recepcion(?:ista)?|persona|pessoa|personne|agent|personal|alguien|pepe)\b/.test(text)
+      && !/\bno (?:quiero|necesito) (?:la |una )?(?:ia|bot|asistente virtual)\b/.test(text)) return false;
   if (/^no (?:quiero|necesito|deseo|busco)\s+(?:(?:hablar con|contactar a)\s+)?(?:(?:un|una|el|la|al)\s+)?(?:humano|asesor|persona|recepcionista)\b/.test(text)) return false;
+  if (/\b(?:no (?:me )?(?:pases|derives|comuniques)|no (?:hace falta|es necesario)|no human (?:help|support)|pas de conseiller)\b/.test(text)) return false;
   return [
-    /\b(?:hablar|comunicar(?:me)?|contactar(?:me)?|llamar)\b.{0,40}\b(?:persona|personal|alguien|humano|asesor|recepcionista|dueno|pepe)\b/,
-    /\b(?:asesor|agente|atencion|soporte)\s+(?:human[oa]|personal)\b/,
-    /\b(?:necesito|quiero|prefiero|quisiera)\s+(?:que me atienda\s+)?(?:(?:un|una|el|la|al)\s+)?(?:persona|humano|asesor|recepcionista|dueno|pepe)\b/,
+    /\b(?:pasame|comunicame|derivame|transfiereme)\s+(?:a |con )?(?:un |una |la |el )?(?:persona|humano|asesora?|recepcion|agente)\b/,
+    /\b(?:hablar|comunicar(?:me)?|contactar(?:me)?|llamar)\b.{0,40}\b(?:persona|personal|alguien|humano|asesor[a]?|agente|recepcion(?:ista)?|administrador|dueno|pepe)\b/,
+    /\b(?:asesor|agente|atencion|soporte)\s+(?:human[oa]|personal(?:izada)?)\b/,
+    /\b(?:necesito|quiero|prefiero|quisiera|deseo|me gustaria)\s+(?:que me atienda\s+)?(?:(?:un|una|el|la|al)\s+)?(?:persona|humano|asesora?|agente|recepcion(?:ista)?|administrador|dueno|pepe)\b/,
     /\bnecesito\s+ayuda\s+de\s+(?:una\s+)?persona\b/,
-    /^(?:un )?(?:asesor|humano|recepcionista)$/,
+    /^(?:un )?(?:asesora?|agente|humano|recepcion(?:ista)?)(?: por favor)?$/,
     /\b(?:numero|contacto|telefono)\b.{0,35}\b(?:pepe|dueno|asesor|humano|persona)\b/,
+    /\b(?:i need|i want|i would like) (?:a |an )?(?:human|agent|real person)\b/,
     /\b(?:talk|speak|contact)\b.{0,35}\b(?:human|person|someone|owner|agent)\b/,
     /\b(?:human agent|human support|real person)\b/,
-    /\b(?:falar|parler)\b.{0,35}\b(?:pessoa|humano|personne|quelqu'un)\b/,
+    /\b(?:falar|parler)\b.{0,35}\b(?:pessoa|humano|personne|quelqu'un|recepcao|reception|conseiller|atendente)\b/,
   ].some((pattern) => pattern.test(text));
 }
 
