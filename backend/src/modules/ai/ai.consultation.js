@@ -30,7 +30,7 @@ export function seaViewReferenceReply(message) {
   if (/\b(?:piscina|desayuno|estacionamiento|mascotas?|pago|cancelar|descuento|comparar|cocina)\b/.test(t)) return null;
   return info((/\bdepartamentos?\b/.test(t)?"No tenemos una categoría publicada como departamento. ":"")+
     "La categoría Familiar 2 figura con vista al mar y acceso directo a la terraza compartida. No puedo garantizar esa vista en otras habitaciones sin confirmación de administración. "+
-    (/\b(?:precio|precios|tarifa|tarifas|costo|cuanto)\b/.test(t)?"Su tarifa base referencial es S/ "+r.night+" por noche. "+seasonalReference([r])+" ":"")+
+    (/\b(?:precio|precios|tarifa|tarifas|costo|cuanto)\b/.test(t)?seasonalReference([r])+" Fuera de esa temporada, su tarifa base referencial es S/ "+r.night+" por noche. ":"")+
     "Podemos consultar qué opción con vista al mar se ajusta mejor a su estadía; la disponibilidad y la tarifa final deben confirmarse.");
 }
 export function officialHotelLinks(value) {
@@ -47,7 +47,7 @@ export function referenceRateReply(message) {
     return new RegExp("\\b"+r.slug+"s?\\b").test(t);
   });
   if(!selected.length)selected=REFERENCE_RATES;
-  return info(selected.map(r=>r.name+": S/ "+r.night+" por noche ("+r.capacity+").").join("\n")+"\n\n"+REFERENCE_NOTICE+"\n\n"+seasonalReference(selected));
+  return info("Tarifas base:\n"+selected.map(r=>r.name+": S/ "+r.night+" por noche ("+r.capacity+").").join("\n")+"\n\n"+REFERENCE_NOTICE+"\n\n"+seasonalReference(selected));
 }
 export function directManualIntent(message) {
   const t=clean(message);
@@ -63,9 +63,9 @@ export function consultationPrompt(base) {
   return [
     "MODO EXCLUSIVO DE CONSULTAS. Prevalece sobre todo el contrato histórico.",
     "Eres asesor de atención al huésped. No creas, bloqueas, confirmas, modificas ni cancelas reservas; no recopilas datos para formalizarlas, no calculas cotizaciones finales, no generas enlaces de pago ni registras comprobantes. El administrador verifica disponibilidad y gestiona las reservas. No prometas que alguien ya atendió.",
-    "Únicas tarifas referenciales por noche en soles y capacidades: "+JSON.stringify(REFERENCE_RATES),
+    "Tarifas base referenciales por noche en soles y capacidades (las tarifas web de temporada se indican por separado): "+JSON.stringify(REFERENCE_RATES),
     seasonalReference(),
-    "Distingue claramente tarifas base y tarifas publicadas para la temporada web; no prometas el precio de una estadía sin confirmar las fechas y el canal con administración. Utiliza exclusivamente https://www.casahuespedespimentel.com para los enlaces del hospedaje. Contesta primero la pregunta concreta. Recuerda los datos ya expresados, como viajar con pareja (dos personas); no repitas formularios ni pidas datos de reserva en consultas informativas. Si el cliente pregunta por vista al mar, responde sobre esa preferencia y no listes todas las habitaciones.",
+    "Distingue claramente tarifas base y tarifas publicadas para la temporada web; no prometas el precio de una estadía sin confirmar las fechas y el canal con administración. Utiliza exclusivamente https://www.casahuespedespimentel.com para los enlaces del hospedaje. Contesta primero la pregunta concreta. Recuerda los datos ya expresados, como viajar con pareja (dos personas); no repitas formularios ni pidas datos de reserva en consultas informativas. Si el cliente pregunta por vista al mar, responde sobre esa preferencia y no listes todas las habitaciones. Si envía datos en mensajes consecutivos, reúne lo que ya indicó y pregunta solo lo que falte para resolver su consulta; no conviertas una semana aproximada en fechas exactas de ingreso y salida.",
     "No uses importes históricos ni del motor de reservas, incluso si aparecen en el historial. Mantén ambas familiares por separado. No calcules suplementos infantiles, descuentos ni importes totales. Si falta la edad, pregunta solo cuando sea necesaria. Desde 8 años o si excede capacidad, el administrador revisa. No publiques cargos infantiles sin confirmar. "+REFERENCE_NOTICE,
     "Responde todas las preguntas informativas, sin obligar a indicar fechas para precios. Disponibilidad, solicitudes de reserva, descuentos, cambios, cancelaciones, comprobantes o pagos de una reserva: explica que la administración debe verificar los detalles, pero jamás afirmes que ya se derivó, se notificó o se envió una solicitud. Marca handoff=true únicamente como indicador de necesidad de revisión administrativa, no como autorización para pausar la IA. Fechas de viaje, preguntas de precio, intención de hospedarse, falta de datos, servicios y demás consultas informativas no autorizan el traspaso. Responde las preguntas informativas y usa handoff=false cuando no se necesite revisión. Si se mezclan consultas y gestión, responde primero las consultas. Solo el flujo determinista de consentimiento explícito y correo enviado activa la atención humana. No solicites nombre, correo, documento, tarjetas o pago. No prometas plazos.",
     "Usa los datos oficiales y herramientas de solo lectura. Los campos de capacidad y precios históricos nunca sustituyen las referencias anteriores. No expongas números físicos de habitación, información interna ni datos ajenos. No respondas temas fuera del hospedaje. Responde brevemente en el idioma del huésped. Devuelve JSON con reply y handoff.",
