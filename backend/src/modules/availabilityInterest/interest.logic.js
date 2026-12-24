@@ -51,7 +51,7 @@ export function extractFacts(messages){
   const counts=[...t.matchAll(/\b(?:\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nine|two|three|four)\s+(?:adultos?|personas?|niños?|niñas?|huespedes?|huéspedes?|menores?|hijos?|adults?|children|kids?|guests?)\b/giu)].map(m=>m[0]);
   const ages=[...t.matchAll(/\b(?:de\s+)?\d{1,2}(?:\s*(?:,|y|e)\s*\d{1,2})*\s*años\b/giu)].map(m=>m[0]);
   if(counts.length)facts.guests_text=text([...counts,...ages].join("; "));
-  else if(/\b(?:mi pareja y yo|somos una pareja|yo y mi pareja|(?:ire|voy|viajo|viajare|estare|voy a ir) con mi pareja|con mi pareja)\b/.test(n))facts.guests_text="Una pareja (2 personas)";
+  else if(/\b(?:mi pareja y yo|somos una pareja|yo y mi pareja|(?:ire|voy|viajo|viajare|estare|voy a ir) con mi pareja|con mi pareja)\b/.test(n)&&!/\b(?:hijos?|hijas?|ninos?|ninas?|bebes?|menores?|amigos?|familia|padres?|hermanos?)\b/.test(n))facts.guests_text="Una pareja (2 personas)";
   const preferences=[...t.matchAll(/\b(?:vista al mar|terraza|(?:primer|segundo|tercer|cuarto|quinto|\d{1,2})\s+piso|ventana|(?:sin\s+)?mascotas?|(?:sin\s+)?perros?|(?:sin\s+)?gatos?|camas separadas|sea view|pets?)\b/giu)].map(m=>m[0]);
   if(preferences.length)facts.preferences_text=text(preferences.join("; "));
  }
@@ -61,3 +61,10 @@ export const missing=facts=>[!facts.room_name&&"qué habitación prefiere",(!fac
 export const ASK_PREFIX="¡Perfecto! 😊 Para que el administrador revise tu solicitud, indícame ";
 export const REGISTERED="¡Gracias! 😊 Su solicitud quedó registrada para enviarla a nuestra administración. El equipo verificará la disponibilidad y coordinará los detalles por este chat. Esto no confirma una reserva.";
 export const result=reply=>({reply,mode:"consultation_information",responseId:null,deterministic:true});
+
+// Only unambiguous standalone facts can be grouped with the next fact.
+// Never group an inquiry, consent, PDF request or management action.
+export function isStayFactFragment(value) {
+ const t=normalize(value);
+ return /^(?:(?:y\s+)?(?:ire|voy|viajo|viajare|estare|voy a ir) con mi pareja|(?:y\s+)?(?:somos|seremos) (?:dos|2) (?:adultos|personas)|(?:y\s+)?(?:es|sera|seria|viajamos|iremos) (?:la proxima semana|la siguiente semana|la semana que viene)|(?:y\s+)?(?:la proxima semana|la siguiente semana|la semana que viene))$/.test(t);
+}
