@@ -2,7 +2,7 @@
 // No HTTP, customer records, email or inventory access.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {planParty,describeParty,partyFollowUp} from "../src/modules/ai/ai.party.js";
+import {planParty,describeParty,partyFollowUp,explicitFamilyStay} from "../src/modules/ai/ai.party.js";
 import {stayEstimate,amountFollowUp} from "../src/modules/ai/ai.stay-estimate.js";
 import {isOpeningGreetingOnly} from "../src/modules/ai/ai.pricing.js";
 import {guestLanguage} from "../src/modules/ai/guest-language.js";
@@ -240,3 +240,25 @@ for(const [preference,facts] of variants){
    assert.doesNotMatch(changed,/mascota|edades|Familiar|Doble/);
  });
 }
+
+test("complete group requests survive a model outage without contacting inventory",async()=>{
+ const questions=[
+   ["Somos 6 adultos y 2 niños de 7 y 11, del 5 al 7 de enero de 2027. ¿Qué combinación de habitaciones y cuánto en total?",1080],
+   ["Somos dos adultos y dos niños de 3 y 10 años del 26 al 28 de diciembre de 2026. ¿Qué opción conviene y cuánto cuesta?",560],
+   ["3 adultos del 25 al 27 de diciembre de 2026, ¿cuánto sale?",450]
+ ];
+ for(const [message,total] of questions){
+   let attempts=0;
+   const r=await generateConsultationReply({channel:"whatsapp",message,history:[{author:"client",content:"Hola"}]},{
+     loadCatalog:async()=>fixture,loadPolicies:async()=>rules,
+     respond:async()=>{attempts++;throw Error("offline");}
+   });
+   assert.equal(attempts,0);
+   assert.equal(r.mode,"consultation_information");
+   assert.ok(r.reply.includes("S/ "+total));
+ }
+ for(const q of ["3 adultos del 30 al 31 de febrero de 2027 cuanto sale",
+    "2 adultos y 2 niños de 3 del 1 al 3 de enero de 2027 cuánto sale",
+    "2 adultos del 1 al 3 de enero cuanto sale",questions[0][0]+" Reserva ahora"])
+   assert.equal(explicitFamilyStay(q),null);
+});

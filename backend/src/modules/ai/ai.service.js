@@ -1,4 +1,4 @@
-import {planParty,describeParty,partyFollowUp} from "./ai.party.js";
+import {planParty,describeParty,partyFollowUp,explicitFamilyStay} from "./ai.party.js";
 import {amountFollowUp, stayEstimate} from "./ai.stay-estimate.js";
 import {isOpeningGreetingOnly} from "./ai.pricing.js";
 import {guestLanguage, localized} from "./guest-language.js";
@@ -925,6 +925,12 @@ export async function generateConsultationReply({channel,externalUserId,message,
   });
   const rates=catalog.filter(c=>c.price_per_night>0 && REFERENCE_RATES.some(r=>r.slug===c.slug))
     .map(c=>({slug:c.slug,name:c.name,night:c.price_per_night,capacity:c.capacity+" personas"}));
+  const explicit=lang==="es" && explicitFamilyStay(message);
+  if(explicit && catalog.length && !recent.some(m=>(m.author==="client"||m.role==="user")&&!isOpeningGreetingOnly(m.content))){
+    const rules=explicit.ages.length?await loadPolicies().catch(()=>({})):{};
+    const plan=planParty(explicit,catalog,rules);
+    return {reply:describeParty(plan,lang),estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
+  }
   const verified=partyFollowUp(message,recent,catalog,lang) || amountFollowUp(message,recent,lang,rates);
   if(verified) return {reply:verified,estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
   const stayContext=recent.slice(-6).some(m=>/\b(?:noches?|hoy|mañana|del? \d+|\d+ (?:adultos?|personas?)|check.in|check.out)\b/i.test(m.content));

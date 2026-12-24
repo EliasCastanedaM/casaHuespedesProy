@@ -172,3 +172,21 @@ export function partyFollowUp(message, history, catalog, lang="es"){
   if(n<1)return null;
   return describeParty(planParty({...facts,departure:iso(Date.parse(change[2]?departure:arrival)+n*day)},catalog));
 }
+
+// Narrow, self-contained Spanish price questions can be solved even during
+// model outages. Never infer an omitted year, age, room preference or charge.
+export function explicitFamilyStay(message){
+  const clean=String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .toLowerCase().replace(/[¿?¡!,.:;]/g," ").replace(/\s+/g," ").trim();
+  const numeric=clean.replace(/\b(un|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,
+    word=>word==="una"?1:["","un","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce"].indexOf(word));
+  const m=numeric.match(/^(?:hola )?(?:somos |para )?(\d{1,2}) adultos?(?: y (\d{1,2}) (?:ninos?|menores?|hijos?) de (\d{1,2}(?: y \d{1,2})?)(?: anos?)?)? del (\d{1,2}) al (\d{1,2}) de ([a-z]+) (?:de |del )?(\d{4}) (?:que (?:combinacion de habitaciones|opcion conviene|habitacion recomiendan) y )?cuanto (?:en total|cuesta|sale|saldria|me saldria|seria|seria en total)$/);
+  if(!m)return null;
+  const ages=m[3]?m[3].split(" y ").map(Number):[];
+  const month="enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split(" ").indexOf(m[6])+1;
+  if(!month||!Number(m[1])||ages.length!==Number(m[2]||0)||ages.some(age=>age>17))return null;
+  const date=d=>m[7]+"-"+String(month).padStart(2,"0")+"-"+d.padStart(2,"0");
+  const arrival=date(m[4]),departure=date(m[5]);
+  if(!valid(arrival)||!valid(departure)||arrival>=departure)return null;
+  return {adults:Number(m[1]),ages,arrival,departure};
+}
