@@ -128,21 +128,18 @@ test("la entrega interrumpida recupera la misma invitación sin convertirla en u
   })), /temporal/);
   assert.equal(f.outbox.length, 1);
   assert.equal((await processMetaMessage(incoming, f.dependencies(501))).status, "replied_recovered");
-  assert.deepEqual(f.sent, [HUMAN_ASSISTANCE_OFFER]);
+  assert.deepEqual(f.sent, [HUMAN_ASSISTANCE_REPLY]);
   assert.equal(f.outbox.length, 1);
-  assert.equal(f.handoff(), false);
+  assert.equal(f.handoff(), true);
 });
 
-test("el teléfono solicitado se puede recuperar aunque la IA ya esté pausada", async () => {
+test("una conversación manual ignora nuevos mensajes del huésped hasta que responda el asesor", async () => {
   const f = fixture("whatsapp");
   await f.turn("Necesito un asesor humano");
-  const incoming = f.incoming("Sí", 502);
-  await assert.rejects(processMetaMessage(incoming, f.dependencies(502, {
-    sendReply: async () => { throw new Error("temporal"); },
-  })), /temporal/);
+  const sentBefore = f.sent.length;
+  assert.equal((await f.turn("Sí")).status, "handoff_active");
   assert.equal(f.handoff(), true);
-  assert.equal((await processMetaMessage(incoming, f.dependencies(502))).status, "replied_recovered");
-  assert.equal(f.sent.at(-1), HUMAN_ASSISTANCE_REPLY);
+  assert.equal(f.sent.length, sentBefore);
   assert.equal(f.outbox.length, 1);
 });
 
