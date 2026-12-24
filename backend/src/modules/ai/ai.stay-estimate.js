@@ -82,5 +82,5 @@ export function amountFollowUp(message,history,lang="es"){
     details=nightsText(n,w)+" × "+money(rate)+" = "+money(total);
   }
   if(!total)return null;
-  return (Number(match[1])===total?w[7]:w[8])+" 😊. "+w[0]+" · "+category.name+"\n"+details+"\n\n"+w[5];
+  return (Number(match[1])===total?w[7]+" 😊":w[0])+" · "+category.name+"\n"+details+"\n\n"+w[5];
 }
