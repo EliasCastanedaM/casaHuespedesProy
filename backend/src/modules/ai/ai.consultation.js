@@ -1,3 +1,4 @@
+import { WEB_SEASON } from "../rooms/webSeasonPricing.js";
 // Reference rates only; never use these for transactional bookings.
 export const REFERENCE_RATES = Object.freeze([
   {slug:"matrimonial",name:"Matrimonial Estándar",night:120,capacity:"1 o 2 personas"},
@@ -14,18 +15,39 @@ export const CONSULTATION_WELCOME="¡Hola! 👋 Bienvenido(a) a Casa Huéspedes 
 const clean=value=>String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 const info=reply=>({reply,responseId:null,deterministic:true,mode:"consultation_information"});
 export const manualConsultation=(reply=MANUAL_REPLY)=>({...info(reply),mode:"human_review_required"});
+export function seasonalReference(rates=REFERENCE_RATES) {
+  const date=s=>s.split("-").reverse().join("/");
+  return "Tarifas publicadas en nuestra web del "+date(WEB_SEASON.start)+" al "+date(WEB_SEASON.end)+" (incluyen desayuno e IGV): "+rates.map(r=>r.name+" S/ "+WEB_SEASON.rates[r.slug]).join("; ")+". El administrador confirma la tarifa aplicable a su estadía.";
+}
+export function seaViewInquiry(message) {
+  const t=clean(message);
+  return /\b(?:vista (?:al|a el) mar|frente al mar)\b/.test(t) &&
+    /\b(?:habitacion(?:es)?|cuartos?|departamentos?|precio|tarifa|costo|cuanto|consulta)\b/.test(t);
+}
+export function seaViewReferenceReply(message) {
+  if(!seaViewInquiry(message))return null;
+  const t=clean(message), r=REFERENCE_RATES.find(x=>x.slug==="familiar-2");
+  if (/\b(?:piscina|desayuno|estacionamiento|mascotas?|pago|cancelar|descuento|comparar|cocina)\b/.test(t)) return null;
+  return info((/\bdepartamentos?\b/.test(t)?"No tenemos una categoría publicada como departamento. ":"")+
+    "La categoría Familiar 2 figura con vista al mar y acceso directo a la terraza compartida. No puedo garantizar esa vista en otras habitaciones sin confirmación de administración. "+
+    (/\b(?:precio|precios|tarifa|tarifas|costo|cuanto)\b/.test(t)?"Su tarifa base referencial es S/ "+r.night+" por noche. "+seasonalReference([r])+" ":"")+
+    "Podemos consultar qué opción con vista al mar se ajusta mejor a su estadía; la disponibilidad y la tarifa final deben confirmarse.");
+}
+export function officialHotelLinks(value) {
+  return String(value??"").replace(/https?:\/\/casa-huespedes-proy\.vercel\.app(?=[:/?#\s]|$)/gi,"https://www.casahuespedespimentel.com");
+}
 export function referenceRateReply(message) {
   const t=clean(message);
   const price=/\b(?:precios?|tarifas?|cuanto (?:cuesta|sale|vale|cobran)|costos?)\b/.test(t);
   const rooms=/\b(?:habitacion(?:es)?|cuartos?|matrimonial(?:es)?|doble(?:s)?|triple(?:s)?|familiar(?:es)?|hospedaje|alojamiento)\b/.test(t);
-  if(!price||!rooms||t.length>180||/\b(?:adultos?|nin[oa]s?|hij[oa]s?|menores?|bebes?|personas?|diferencias?|comparar|servicios?|desayuno|comida|almuerzo|piscina|estacionamiento|ubicacion|direccion|pago|mascotas?|perros?|gatos?|disponib\w*|reserv\w*|descuento|rebaja|fechas?|manana|hoy|feriado|semana|noches|dias|total|vuelos?|restaurantes?|tarea|ensayo|programacion|codigo|check.in|check.out)\b/.test(t))return null;
+  if(seaViewInquiry(message)||!price||!rooms||t.length>180||/\b(?:adultos?|nin[oa]s?|hij[oa]s?|menores?|bebes?|personas?|diferencias?|comparar|servicios?|desayuno|comida|almuerzo|piscina|estacionamiento|ubicacion|direccion|pago|mascotas?|perros?|gatos?|disponib\w*|reserv\w*|descuento|rebaja|fechas?|manana|hoy|feriado|semana|noches|dias|total|vuelos?|restaurantes?|tarea|ensayo|programacion|codigo|check.in|check.out)\b/.test(t))return null;
   let selected=REFERENCE_RATES.filter(r=>{
     if(r.slug.startsWith("matrimonial"))return /\bmatrimonial(?:es)?\b/.test(t)&&(!/\b(?:estandar|ejecutiva)\b/.test(t)||t.includes(clean(r.name.split(" ").at(-1))));
     if(r.slug.startsWith("familiar"))return /\bfamiliar(?:es)?\b/.test(t)&&(!/\bfamiliar\s*[12]\b/.test(t)||t.includes(clean(r.name)));
     return new RegExp("\\b"+r.slug+"s?\\b").test(t);
   });
   if(!selected.length)selected=REFERENCE_RATES;
-  return info(selected.map(r=>r.name+": S/ "+r.night+" por noche ("+r.capacity+").").join("\n")+"\n\n"+REFERENCE_NOTICE);
+  return info(selected.map(r=>r.name+": S/ "+r.night+" por noche ("+r.capacity+").").join("\n")+"\n\n"+REFERENCE_NOTICE+"\n\n"+seasonalReference(selected));
 }
 export function directManualIntent(message) {
   const t=clean(message);
@@ -42,6 +64,8 @@ export function consultationPrompt(base) {
     "MODO EXCLUSIVO DE CONSULTAS. Prevalece sobre todo el contrato histórico.",
     "Eres asesor de atención al huésped. No creas, bloqueas, confirmas, modificas ni cancelas reservas; no recopilas datos para formalizarlas, no calculas cotizaciones finales, no generas enlaces de pago ni registras comprobantes. El administrador verifica disponibilidad y gestiona las reservas. No prometas que alguien ya atendió.",
     "Únicas tarifas referenciales por noche en soles y capacidades: "+JSON.stringify(REFERENCE_RATES),
+    seasonalReference(),
+    "Distingue claramente tarifas base y tarifas publicadas para la temporada web; no prometas el precio de una estadía sin confirmar las fechas y el canal con administración. Utiliza exclusivamente https://www.casahuespedespimentel.com para los enlaces del hospedaje. Contesta primero la pregunta concreta. Recuerda los datos ya expresados, como viajar con pareja (dos personas); no repitas formularios ni pidas datos de reserva en consultas informativas. Si el cliente pregunta por vista al mar, responde sobre esa preferencia y no listes todas las habitaciones.",
     "No uses importes históricos ni del motor de reservas, incluso si aparecen en el historial. Mantén ambas familiares por separado. No calcules suplementos infantiles, descuentos ni importes totales. Si falta la edad, pregunta solo cuando sea necesaria. Desde 8 años o si excede capacidad, el administrador revisa. No publiques cargos infantiles sin confirmar. "+REFERENCE_NOTICE,
     "Responde todas las preguntas informativas, sin obligar a indicar fechas para precios. Disponibilidad, solicitudes de reserva, descuentos, cambios, cancelaciones, comprobantes o pagos de una reserva: explica que la administración debe verificar los detalles, pero jamás afirmes que ya se derivó, se notificó o se envió una solicitud. Marca handoff=true únicamente como indicador de necesidad de revisión administrativa, no como autorización para pausar la IA. Fechas de viaje, preguntas de precio, intención de hospedarse, falta de datos, servicios y demás consultas informativas no autorizan el traspaso. Responde las preguntas informativas y usa handoff=false cuando no se necesite revisión. Si se mezclan consultas y gestión, responde primero las consultas. Solo el flujo determinista de consentimiento explícito y correo enviado activa la atención humana. No solicites nombre, correo, documento, tarjetas o pago. No prometas plazos.",
     "Usa los datos oficiales y herramientas de solo lectura. Los campos de capacidad y precios históricos nunca sustituyen las referencias anteriores. No expongas números físicos de habitación, información interna ni datos ajenos. No respondas temas fuera del hospedaje. Responde brevemente en el idioma del huésped. Devuelve JSON con reply y handoff.",
