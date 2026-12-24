@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { getGeneralAttention } from "./meta.attention.js";
 import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation, validSocialBrochureInbound, socialBrochurePayload } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
+import { sendHumanAssistanceEmail } from "./meta.human-assistance-email.js";
 import { pool } from "../../config/db.js";
 import {
   generateAiReply,
@@ -1646,6 +1647,7 @@ export async function processMetaMessage(message, overrides = {}) {
     complete: overrides.complete ?? completeMessage,
     getHandoff: overrides.getHandoff ?? getHandoffState,
     setHandoff: overrides.setHandoff ?? setHandoffState,
+    notifyHumanAssistance: overrides.notifyHumanAssistance ?? (mockedPersistence ? async () => {} : sendHumanAssistanceEmail),
     humanAssistanceContext: overrides.humanAssistanceContext ??
       (mockedPersistence ? async () => ({ offered: false, awaitingConfirmation: false }) : getHumanAssistanceContext),
     updateHandoffContext: overrides.updateHandoffContext ?? updateGlobalReservationContextForHandoff,
@@ -1781,6 +1783,22 @@ export async function processMetaMessage(message, overrides = {}) {
         return {status:"grouped_stay_facts"};
       }
     }
+    const humanRequested = isHumanHandoffRequest(message.text);
+    const contactConfirmed = isHumanContactConfirmation(message.text);
+    const continueWithAi = isContinueWithAiConfirmation(message.text);
+    if (message.messageType === "text" && humanRequested) {
+      await dependencies.setHandoff(message.channel, message.externalUserId, true);
+      try {
+        await dependencies.notifyHumanAssistance(message);
+      } catch (error) {
+        console.error("No se pudo enviar el aviso de atención humana:", error?.message || "error");
+      }
+      const outgoing = await dependencies.createOutgoing(message, HUMAN_ASSISTANCE_REPLY, "assistant", incomingId);
+      await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
+      await dependencies.complete(message);
+      return { status: "handoff_requested" };
+    }
+
     // Explicit availability consent is separate from generic human assistance.
     if (!mockedPersistence && incomingId) {
       const interest = await interestTurn(message,incomingId,dependencies.db);
@@ -1799,20 +1817,7 @@ export async function processMetaMessage(message, overrides = {}) {
         return {status:"replied"};
       }
     }
-    const humanRequested = isHumanHandoffRequest(message.text);
-    const contactConfirmed = isHumanContactConfirmation(message.text);
-    const continueWithAi = isContinueWithAiConfirmation(message.text);
-    if (consultationEnabled() && message.messageType === "text" && humanRequested && availabilityInterestEnabled()) {
-      if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
-        await dependencies.complete(message);
-        return {status:"handoff_active_after_generation"};
-      }
-      const offer = !mockedPersistence && incomingId ? await prepareInterestOffer(message,incomingId,"",dependencies.db) : INVITE;
-      const outgoing = await dependencies.createOutgoing(message, offer, "assistant", incomingId);
-      await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
-      await dependencies.complete(message);
-      return { status: "replied" };
-    }
+
     if (!consultationEnabled() && message.messageType === "text" && (humanRequested || contactConfirmed || continueWithAi)) {
       const contact = await dependencies.humanAssistanceContext(message.channel, message.externalUserId);
       const acceptedContact = contact.awaitingConfirmation && contactConfirmed;
@@ -1820,6 +1825,11 @@ export async function processMetaMessage(message, overrides = {}) {
         const handoff = acceptedContact || (humanRequested && contact.offered);
         if (handoff) {
           await dependencies.setHandoff(message.channel, message.externalUserId, true);
+          try {
+            await dependencies.notifyHumanAssistance(message);
+          } catch (error) {
+            console.error("No se pudo enviar el aviso de atención humana:", error?.message || "error");
+          }
         }
         const reply = handoff ? HUMAN_ASSISTANCE_REPLY
           : continueWithAi && !humanRequested ? SPECIFIC_INQUIRY_REPLY

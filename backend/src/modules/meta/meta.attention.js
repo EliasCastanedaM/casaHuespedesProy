@@ -36,7 +36,10 @@ export async function setGeneralAttention(mode, db = pool) {
            handoff_requested_at = CASE WHEN $1 THEN CURRENT_TIMESTAMP ELSE handoff_requested_at END,
            handoff_resolved_at = CASE WHEN $1 THEN NULL ELSE CURRENT_TIMESTAMP END,
            updated_at = CURRENT_TIMESTAMP
-       WHERE channel = ANY($2::text[]) AND handoff_active IS DISTINCT FROM $1`,
+       WHERE channel = ANY($2::text[])
+         AND handoff_active IS DISTINCT FROM $1
+         -- Global IA changes the default but keeps conversations already in manual handoff.
+         AND ($1 IS TRUE OR handoff_active IS DISTINCT FROM TRUE)`,
       [active, CHANNELS]
     );
     // Igual que el control individual existente: liberar borradores sin
@@ -53,7 +56,8 @@ export async function setGeneralAttention(mode, db = pool) {
            AND a.booking_context->'whatsapp_mvp'->>'state' = 'handoff'
            AND NOT (a.booking_context->'whatsapp_mvp' ? 'staff_confirmation')
            AND EXISTS (SELECT 1 FROM public.meta_conversations c
-                       WHERE c.channel=a.channel AND c.external_user_id=a.external_user_id)`,
+                       WHERE c.channel=a.channel AND c.external_user_id=a.external_user_id
+                         AND c.handoff_active IS DISTINCT FROM TRUE)`,
         [CHANNELS]
       );
     }

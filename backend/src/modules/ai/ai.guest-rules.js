@@ -35,7 +35,7 @@ export function humanReviewReply(reason, phone = HUMAN_ATTENTION_PHONE) {
     "Con gusto te ayudo. 😊",
     `Para ${reason}, nuestro equipo debe revisar los detalles antes de confirmar el precio y la reserva.`,
     "Voy a dejar esta conversación para que una persona pueda continuar contigo, sin que tengas que repetir lo que ya nos contaste.",
-    `También puedes llamar al ${phone}.`,
+    `Si deseas atención más rápida, puedes llamar al número oficial del hospedaje: ${phone}.`,
   ].join("\n");
 }
 
