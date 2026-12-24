@@ -1,6 +1,5 @@
-import { env } from "../../config/env.js";
-import { pool } from "../../config/db.js";
-
+import { isHumanAssistanceRequest, isHumanContactConfirmation } from "../ai/ai.human-assistance.js";
+import { extractFacts } from "../availabilityInterest/interest.logic.js";
 const escapeHtml = (value) => String(value ?? "Sin datos")
   .replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -12,11 +11,21 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   const panelUrl = "https://www.casahuespedespimentel.com/admin/mensajes?channel=" +
     encodeURIComponent(channel) + "&contact=" + encodeURIComponent(externalUserId);
   const recent = messages.slice(-8);
-  const summary = recent.length
-    ? recent.map((item) => (item.direction === "incoming" ? "Huésped: " : "Equipo: ") + clean(item.content)).join("\n")
-    : "No hay mensajes de texto recientes disponibles.";
-  const latestQuestion = [...recent].reverse().find((item) => item.direction === "incoming")?.content || "No identificada";
-  const phone = String(externalUserId ?? "").replace(/\D/g, "");
+  const guest = recent.filter(m => m.direction === "incoming").map(m => clean(m.content, 350));
+  const facts = extractFacts(guest);
+  const details = [facts.room_name, facts.dates_text, facts.guests_text, facts.preferences_text].filter(Boolean);
+  const relevant = guest.filter(t => !isHumanContactConfirmation(t) &&
+    (!isHumanAssistanceRequest(t) || /(?:precio|reserva|tarifa|pago|habitación|disponibilidad|fecha|mascota|ingreso|salida)/i.test(t)) &&
+    !/^(hola|buenas|gracias|buenos días|buenas tardes)[.! ]*$/i.test(t));
+  const latestQuestion = [...relevant].reverse().find(t => /[¿?]/.test(t)) ||
+    relevant.at(-1) || "Pidió atención humana sin precisar otra consulta.";
+  const summary = [
+    details.length ? "Estadía mencionada: " + details.join(" · ") : "",
+    ...relevant.filter(t => t !== latestQuestion).slice(-2).map(t => "Huésped: " + t),
+    ...recent.filter(m => m.direction === "outgoing").slice(-1).map(m => "Última respuesta: " + clean(m.content, 450)),
+    "Solicitud: " + (guest.at(-1) || "Atención humana"),
+  ].filter(Boolean).join("\n");
+  const phone = String(externalUserId ?? "").trim().replace(/^\+/, "");
   const validWhatsApp = channel === "whatsapp" && /^[1-9]\d{8,14}$/.test(phone);
   const draftText = "Hola, le saluda Pepe, de Casa Huéspedes Pimentel. ¿Con quién tengo el gusto? Cuénteme, ¿en qué puedo ayudarle?";
   const draftUrl = validWhatsApp ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
@@ -35,37 +44,24 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   return { subject: "Casa Huéspedes Pimentel | Atención humana solicitada", html };
 }
 
-export async function sendHumanAssistanceEmail(message, db = pool, fetchImpl = fetch) {
-  const to = process.env.CHP_AVAILABILITY_EMAIL || env.hotelNotificationEmail;
-  if (!env.brevo.apiKey || !env.brevo.senderEmail || !to) {
-    throw new Error("Configuración de correo incompleta");
-  }
-  const result = await db.query(
-    `SELECT direction, content
-     FROM public.meta_messages
-     WHERE channel = $1 AND external_user_id = $2
-       AND direction IN ('incoming', 'outgoing') AND author IN ('client', 'assistant', 'admin')
-     ORDER BY COALESCE(meta_timestamp, created_at), id DESC
-     LIMIT 8`,
-    [message.channel, message.externalUserId]
-  );
-  const data = buildHumanAssistanceEmail({
-    channel: message.channel,
-    externalUserId: message.externalUserId,
-    customerName: message.customerName,
-    messages: result.rows.reverse(),
-  });
-  const response = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: { accept: "application/json", "api-key": env.brevo.apiKey, "content-type": "application/json" },
-    body: JSON.stringify({
-      sender: { email: env.brevo.senderEmail, name: env.brevo.senderName },
-      to: [{ email: to }],
-      subject: data.subject,
-      htmlContent: data.html,
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error("Proveedor de correo HTTP " + response.status);
-  return response.json();
+export async function enqueueHumanAssistanceEmail(message, incomingId, db) {
+  await db.query(
+    `INSERT INTO public.human_assistance_emails (id)
+     VALUES ($1) ON CONFLICT (id) DO NOTHING`, [incomingId]);
+}
+
+export async function loadHumanAssistanceEmail(id, db) {
+  const { rows } = await db.query(
+    `SELECT src.channel, src.external_user_id, c.customer_name, m.direction, m.content
+     FROM public.meta_messages src
+     LEFT JOIN public.meta_conversations c USING (channel, external_user_id)
+     JOIN public.meta_messages m ON m.channel=src.channel AND m.external_user_id=src.external_user_id
+       AND m.id<=src.id AND m.created_at>=src.created_at-interval '24 hours'
+       AND m.author IN ('client','assistant','admin') AND length(trim(m.content))>0
+     WHERE src.id=$1 AND src.author='client'
+     ORDER BY m.id DESC LIMIT 8`, [id]);
+  if (!rows.length) throw new Error("Solicitud sin historial");
+  const {channel, external_user_id, customer_name} = rows[0];
+  return buildHumanAssistanceEmail({channel, externalUserId: external_user_id,
+    customerName: customer_name, messages: rows.reverse()});
 }
