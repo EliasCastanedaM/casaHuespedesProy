@@ -1,4 +1,4 @@
-import { consultationEnabled, REFERENCE_RATES, referenceRateReply, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
+import { consultationEnabled, REFERENCE_RATES, referenceRateReply, seaViewReferenceReply, seaViewInquiry, officialHotelLinks, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
 import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
@@ -922,6 +922,8 @@ async function generateConsultationReply({channel,externalUserId,message,history
     }
   });
   if(!scope) return {reply:OUT_OF_HOTEL_SCOPE_REPLY,responseId:null,deterministic:true,mode:"outside_hotel_scope"};
+  const viewReply=seaViewReferenceReply(message);
+  if(viewReply) return viewReply;
   const rateReply=referenceRateReply(message);
   if(rateReply) return rateReply;
   if(directManualIntent(message)) return manualConsultation();
@@ -933,6 +935,7 @@ async function generateConsultationReply({channel,externalUserId,message,history
   const roomFacts=/habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
   const resolvedService=resolveServiceMessage(message,recent);
   if(isHotelLocationInquiry(message)) official.location=formatHotelLocationReply();
+  if(seaViewInquiry(message)) await read("sea_view",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),"Familiar 2",lang));
   if(isRoomLocationInquiry(message)) await read("room_location",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),message,lang));
   if(policyType && !/niñ|nin[oa]|beb[eé]|menor|hij[oa]|infant|child|kid|toddler/i.test(message))
     await read("policy",async()=>formatPolicyInformationReply(message,{rules:await getHotelGuestPolicyRulesService()}));
@@ -958,7 +961,7 @@ async function generateConsultationReply({channel,externalUserId,message,history
     const response=await trackedResponse(getClient(),request,{channel,externalUserId,operation:"assistant_response"});
     const parsed=JSON.parse(response.output_text||"{}");
     if(typeof parsed.reply!=="string"||!parsed.reply.trim()||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
-    const reply=parsed.reply.trim().replace(/\*\*/g,"");
+    const reply=officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,""));
     return {reply,responseId:null,deterministic:false,mode:parsed.handoff?"human_review_required":"consultation_information",
       ...(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services?{image_url:SERVICES_IMAGE_URL}:{})};
   }catch(error){
