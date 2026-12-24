@@ -19,7 +19,7 @@ export function guestLanguage(message, history=[]) {
 
 const messages={
  en:{
-  welcome:"Welcome to Casa Huéspedes Pimentel! 🌊 I can help with rooms, rates, services, directions, policies and local attractions. You can also ask for our PDF brochure. How can I help?",
+  welcome:"Hello! 👋 Welcome to Casa Huéspedes Pimentel. 🌊☀️\n\nIt's lovely to have you here! I'm your virtual assistant and I'd be happy to help you plan your stay in Pimentel.\n\nI can help with rooms, prices, photos, our PDF brochure, services, hotel policies, directions and local attractions.\n\nIf you'd like to check availability or book, I can connect you with a personal advisor.\n\nHow can I help you today? 😊",
   human:"Of course! 😊 An advisor from Casa Huéspedes Pimentel will contact you here in a few minutes. For faster assistance, call our official number at +51 901 551 287.",
   pdf:"Here is our Casa Huéspedes Pimentel brochure. 🌊",
   scope:"I can help with the hotel and places to visit in Pimentel and Lambayeque. 😊",
@@ -37,7 +37,7 @@ const messages={
   declined:"Of course. You can keep asking about the hotel. 😊"
  },
  pt:{
-  welcome:"Boas-vindas à Casa Huéspedes Pimentel! 🌊 Posso ajudar com quartos, tarifas, serviços, localização, regras e turismo. Também pode pedir nossa revista em PDF. Como posso ajudar?",
+  welcome:"Olá! 👋 Boas-vindas à Casa Huéspedes Pimentel. 🌊☀️\n\nQue bom ter você aqui! Sou seu assistente virtual e ficarei feliz em ajudar a planejar sua estadia em Pimentel.\n\nPosso ajudar com quartos, preços, fotos, nossa revista em PDF, serviços, regras, localização e atrações turísticas.\n\nSe quiser consultar disponibilidade ou fazer uma reserva, posso colocar você em contato com um atendente.\n\nComo posso ajudar hoje? 😊",
   human:"Claro! 😊 Em alguns minutos, um atendente da Casa Huéspedes Pimentel entrará em contato por aqui. Para atendimento mais rápido, ligue para o número oficial +51 901 551 287.",
   pdf:"Aqui está a revista da Casa Huéspedes Pimentel. 🌊",
   scope:"Posso ajudar com o hotel e atrações em Pimentel e Lambayeque. 😊",
@@ -55,7 +55,7 @@ const messages={
   declined:"Claro. Pode continuar perguntando sobre a hospedagem. 😊"
  },
  fr:{
-  welcome:"Bienvenue à Casa Huéspedes Pimentel ! 🌊 Je peux vous renseigner sur les chambres, les tarifs, les services, l’accès, le règlement et les visites. Vous pouvez aussi demander notre brochure PDF. Comment puis-je vous aider ?",
+  welcome:"Bonjour ! 👋 Bienvenue à Casa Huéspedes Pimentel. 🌊☀️\n\nQuel plaisir de vous accueillir ! Je suis votre assistant virtuel et je serai ravi de vous aider à organiser votre séjour à Pimentel.\n\nJe peux vous renseigner sur les chambres, les tarifs, les photos, notre brochure PDF, les services, le règlement, l’accès et les visites.\n\nPour vérifier la disponibilité ou réserver, je peux vous mettre en contact avec un conseiller.\n\nComment puis-je vous aider aujourd’hui ? 😊",
   human:"Bien sûr ! 😊 Un conseiller de Casa Huéspedes Pimentel vous contactera ici dans quelques minutes. Pour une réponse plus rapide, appelez notre numéro officiel au +51 901 551 287.",
   pdf:"Voici la brochure de Casa Huéspedes Pimentel. 🌊",
   scope:"Je peux vous renseigner sur l’hôtel et les visites à Pimentel et Lambayeque. 😊",

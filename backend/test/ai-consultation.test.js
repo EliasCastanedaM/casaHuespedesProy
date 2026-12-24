@@ -40,7 +40,7 @@ test("mode contract overrides historical booking and occupancy rules",()=>{
 
 
 test("approved welcome introduces assistant, services and the PDF without confirming reservations",()=>{
- assert.equal(CONSULTATION_WELCOME,"¡Hola! 👋 Bienvenido(a) a Casa Huéspedes Pimentel. 🌊☀️\n\nSoy tu asistente virtual y estoy aquí para ayudarte a planificar una estancia agradable con nosotros.\n\nPuedo brindarte información sobre:\n\n🛏️ Habitaciones y tarifas.\n📅 Consultas de disponibilidad.\n🏨 Servicios y comodidades.\n📍 Ubicación y cómo llegar.\n📋 Horarios y políticas del hospedaje.\n🌴 Lugares turísticos y actividades en Pimentel.\n\n📖 Si deseas más información, puedes pedirme nuestra revista informativa en PDF para conocer el hospedaje y sus instalaciones.\n\n¿En qué puedo ayudarte hoy? 😊");
+ assert.equal(CONSULTATION_WELCOME,"¡Hola! 👋 Bienvenido a Casa Huéspedes Pimentel. 🌊☀️\n\n¡Qué gusto tenerte por aquí! Soy tu asistente virtual y estaré encantado de ayudarte a planificar una estadía especial en Pimentel.\n\nPuedo ayudarte con:\n🛏️ Habitaciones, precios y recomendaciones.\n📸 Fotos y nuestra revista informativa en PDF.\n🏨 Servicios, horarios y políticas del hospedaje.\n📍 Ubicación y lugares turísticos.\n\nSi deseas consultar disponibilidad o realizar una reserva, puedo comunicarte con un asesor personal.\n\nCuéntame, ¿en qué puedo ayudarte hoy? 😊");
  assert.ok(CONSULTATION_WELCOME.length < 1000);
 });
 
