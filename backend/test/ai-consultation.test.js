@@ -65,3 +65,17 @@ test("base pricing distinguishes published seasonal web rates; official links us
  assert.match(r.reply,/S\/ 180/);
  assert.equal(officialHotelLinks("https://casa-huespedes-proy.vercel.app/habitaciones"),"https://www.casahuespedespimentel.com/habitaciones");
 });
+
+import {amountFollowUp,stayEstimate} from "../src/modules/ai/ai.stay-estimate.js";
+test("estimate uses published nights and corrects a suggested amount",()=>{
+ const options=[{slug:"triple",rooms:1}];
+ const content=stayEstimate({arrival:"2026-12-26",departure:"2026-12-28",options});
+ assert.match(content,/2 noches × S\/ 240 = S\/ 480/);
+ const history=[{author:"assistant",content}];
+ assert.match(amountFollowUp("osea seria 480",history),/^Sí/);
+ assert.match(amountFollowUp("¿500?",history),/= S\/ 480/);
+ assert.equal(amountFollowUp("480",[]),null);
+ assert.match(amountFollowUp("osea seria 480",[{author:"assistant",content:"2 noches para Triple - 3 Camas a S/ 240 por noche."}]),/= S\/ 480/);
+ assert.match(stayEstimate({arrival:"2026-12-25",departure:"2026-12-27",options}),/= S\/ 430/);
+ assert.doesNotMatch(stayEstimate({arrival:"2026-12-28",departure:"2026-12-26",options}),/S\//);
+});

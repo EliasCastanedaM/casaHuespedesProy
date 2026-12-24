@@ -1,3 +1,4 @@
+import {amountFollowUp, stayEstimate} from "./ai.stay-estimate.js";
 import {isOpeningGreetingOnly} from "./ai.pricing.js";
 import {guestLanguage, localized} from "./guest-language.js";
 import { consultationEnabled, REFERENCE_RATES, referenceRateReply, seaViewReferenceReply, seaViewInquiry, officialHotelLinks, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
@@ -912,6 +913,9 @@ async function createFirstResponse(
 async function generateConsultationReply({channel,externalUserId,message,history=[]}) {
   const recent=history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true});
   const lang=guestLanguage(message,recent);
+  const verified=amountFollowUp(message,recent,lang);
+  if(verified) return {reply:verified,estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
+  const stayContext=recent.slice(-6).some(m=>/\b(?:noches?|hoy|mañana|del? \d+|\d+ (?:adultos?|personas?)|check.in|check.out)\b/i.test(m.content));
   if(isOpeningGreetingOnly(message)) return {reply:localized(lang,"welcome",CONSULTATION_WELCOME),responseId:null,deterministic:true,mode:"consultation_information"};
   const paymentType=paymentInformationType(message);
   const policyType=policyInformationType(message);
@@ -926,14 +930,14 @@ async function generateConsultationReply({channel,externalUserId,message,history
   });
   if(!scope) return {reply:localized(lang,"scope",OUT_OF_HOTEL_SCOPE_REPLY),responseId:null,deterministic:true,mode:"outside_hotel_scope"};
   const viewReply=seaViewReferenceReply(message);
-  if(viewReply && lang==="es") return viewReply;
+  if(viewReply && !stayContext && lang==="es") return viewReply;
   const rateReply=referenceRateReply(message);
-  if(rateReply && lang==="es") return rateReply;
+  if(rateReply && !stayContext && lang==="es") return rateReply;
   if(directManualIntent(message)) return manualConsultation(localized(lang,"manual"));
 
   if(/^\s*(?:hola|buenas|buenos dias|buenas tardes|buenas noches|menu|inicio|[1-5])[!¡?.\s]*$/i.test(String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"")) && !/^\s*[1-5]\s*$/.test(message))
     return {reply:CONSULTATION_WELCOME,responseId:null,deterministic:true,mode:"consultation_information"};
-  const official={};
+  const official={todayLima:new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Lima"}).format(new Date())};
   const read=async(key,fn)=>{try{official[key]=await fn();}catch(error){console.warn("Consulta informativa no disponible:",key,diagnosticCode(error));}};
   const roomFacts=/quarto|chambre|compare|comparar|diferencia|habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
   const resolvedService=resolveServiceMessage(message,recent);
@@ -963,14 +967,16 @@ async function generateConsultationReply({channel,externalUserId,message,history
   try{
     const response=await trackedResponse(getClient(),request,{channel,externalUserId,operation:"assistant_response"});
     const parsed=JSON.parse(response.output_text||"{}");
-    if(typeof parsed.reply!=="string"||!parsed.reply.trim()||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
+    const estimate=stayEstimate(parsed.stay,lang);
+    if(typeof parsed.reply!=="string"||(!parsed.reply.trim()&&!estimate)||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
     let reply=officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,""));
     if(!official.payment_information && !/\b(?:plin|pago|transferencia|yape)\b/i.test(reply)){
       reply=reply.replace(/(?:\+?51[\s.-]*)?943[\s.-]*030[\s.-]*098\b/g,HUMAN_ATTENTION_PHONE);
     }
     if(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services && !reply.includes(SERVICES_PAGE_URL))
       reply+="\n"+SERVICES_PAGE_URL;
-    return {reply,responseId:null,deterministic:false,mode:parsed.handoff?"human_review_required":"consultation_information",
+    if(estimate) reply=[estimate,reply].filter(Boolean).join("\n\n");
+    return {reply,...(estimate?{estimated:true}:{}),responseId:null,deterministic:false,mode:parsed.handoff?"human_review_required":"consultation_information",
       ...(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services?{image_url:SERVICES_IMAGE_URL}:{})};
   }catch(error){
     console.warn("No se pudo generar consulta informativa:",diagnosticCode(error));

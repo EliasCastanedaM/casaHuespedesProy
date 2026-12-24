@@ -1906,7 +1906,7 @@ export async function processMetaMessage(message, overrides = {}) {
         },
       });
       brochureEligible = result.mode === "consultation_information";
-      if (!mockedPersistence && incomingId && result.mode === "consultation_information") {
+      if (!mockedPersistence && incomingId && result.mode === "consultation_information" && (!result.estimated || directInterest(message.text))) {
         result.reply = await addInterestInvitation(guestMessage,incomingId,result.reply,dependencies.db);
       }
       if (result.mode === "human_review_required" && consultationEnabled()) {
@@ -1929,7 +1929,7 @@ export async function processMetaMessage(message, overrides = {}) {
       } else if (["outside_hotel_scope", "specific_inquiry"].includes(result.mode)) {
         reply = result.reply;
       } else {
-        reply = newCommercialSession && brochureEligible
+        reply = result.estimated ? result.reply : newCommercialSession && brochureEligible
           ? localized(lang,"welcome",globalAssistantWelcome(message.text)) + "\n\n" + result.reply
           : firstMessage && !welcomeSentWithProcessing ? welcome + "\n\n" + result.reply : result.reply;
       }
