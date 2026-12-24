@@ -7,7 +7,7 @@ export const HUMAN_ASSISTANCE_OFFER =
   "Claro 😊. Si prefieres atención humana, puedo avisar a un asesor para que continúe contigo por aquí. ¿Deseas que te contacte?";
 
 export const HUMAN_ASSISTANCE_REPLY =
-  "Listo 😊. Ya registré tu solicitud y en unos minutos un asesor de Casa Huéspedes Pimentel se comunicará contigo. Si deseas atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
+  "¡Listo! 😊 Ya registré tu solicitud.\n\nPuedes dejar tu consulta aquí mismo o contarnos qué problema tuviste. En unos minutos, un asesor de Casa Huéspedes Pimentel te responderá personalmente por este chat.\n\nSi prefieres una atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
 
 function normalize(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
