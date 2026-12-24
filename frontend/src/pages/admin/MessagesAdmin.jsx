@@ -315,7 +315,7 @@ export default function MessagesAdmin() {
     if (saving || generalMode === null) return;
     const message = mode === "manual"
       ? "¿Pasar todas las conversaciones de WhatsApp, Instagram y Facebook a atención manual? Los chats nuevos también comenzarán en manual. No se enviarán mensajes por este cambio."
-      : "¿Activar IA como modo general para los chats nuevos y las conversaciones que no estén en atención manual? Los chats que ya estén en manual seguirán en manual. No se enviarán mensajes por este cambio.";
+      : "¿Activar IA para chats nuevos y reanudar los pausados por el control general? Los chats tomados por una persona o derivados a un asesor seguirán en manual. No se enviarán mensajes por este cambio.";
     if (!window.confirm(message)) return;
     setSaving(true);
     setGeneralNotice("");
