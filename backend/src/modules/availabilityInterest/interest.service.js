@@ -1,3 +1,4 @@
+import { loadHumanAssistanceEmail } from "../meta/meta.human-assistance-email.js";
 import {pool} from "../../config/db.js";
 import {env} from "../../config/env.js";
 import {enabled,consent,decline,directInterest,hasOffer,extractFacts,missing,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
@@ -132,9 +133,12 @@ export function buildInterestEmail(row){
  const html="<div style='font-family:Arial;color:#2b2118;max-width:640px;margin:auto'><h1 style='color:#003647'>Nueva solicitud de disponibilidad #"+escape(row.id)+"</h1><p>Señor Pepe, un huésped confirmó expresamente su interés. No se ha creado ni bloqueado una reserva.</p><table style='width:100%;border-collapse:collapse'>"+fields.map(([k,v])=>"<tr><th style='text-align:left;padding:10px;border-bottom:1px solid #ddd'>"+escape(k)+"</th><td style='padding:10px;border-bottom:1px solid #ddd'>"+escape(v||"Pendiente")+"</td></tr>").join("")+"</table><p>Verifique las fechas, capacidad, disponibilidad y tarifa final con el huésped.</p>"+(draft?"<div style='background:#f3f8f4;border:1px solid #d5e5d8;padding:16px;border-radius:8px'><p style='font-weight:bold'>Mensaje sugerido para el huésped</p><p>"+escape(draft.text).replace(/\n/g,"<br>")+"</p><p><a href='"+escape(draft.url)+"' style='display:inline-block;background:#167944;color:white;padding:14px 20px;text-decoration:none;border-radius:6px;font-weight:bold'>Responder por WhatsApp</a></p><p style='font-size:12px;color:#52605a'>Se abrirá el chat con el mensaje listo para revisar y enviar manualmente.</p></div>":"<p><a href='"+escape(url)+"' style='display:inline-block;background:#003647;color:white;padding:12px 20px;text-decoration:none;border-radius:6px;font-weight:bold'>Abrir conversación en el panel administrativo</a></p>")+"</div>";
  return {subject:"Casa Huéspedes Pimentel | Solicitud de disponibilidad #"+row.id,html};
 }
-export async function sendInterestEmail(row,{fetchImpl=fetch,to=process.env.CHP_AVAILABILITY_EMAIL||env.hotelNotificationEmail}={}){
+export async function sendInterestEmail(row, options){
+ return sendHotelEmail(buildInterestEmail(row), options);
+}
+async function sendHotelEmail(email,{fetchImpl=fetch,to=process.env.CHP_AVAILABILITY_EMAIL||env.hotelNotificationEmail}={}){
  if(!env.brevo.apiKey||!env.brevo.senderEmail||!to)throw Object.assign(new Error("Configuración de correo incompleta"),{definitive:true});
- const email=buildInterestEmail(row);
+
  const response=await fetchImpl("https://api.brevo.com/v3/smtp/email",{method:"POST",headers:{accept:"application/json","api-key":env.brevo.apiKey,"content-type":"application/json"},body:JSON.stringify({sender:{email:env.brevo.senderEmail,name:env.brevo.senderName},to:[{email:to}],subject:email.subject,htmlContent:email.html}),signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw Object.assign(new Error("Proveedor HTTP "+response.status),{retryable:response.status===429,definitive:response.status>=400&&response.status<500});
  const body=await response.json();
@@ -145,14 +149,36 @@ export async function processInterestEmails(db=pool,send=sendInterestEmail){
  if(!enabled())return;
  await db.query("UPDATE public.availability_interests SET status='closed',notify_status='cancelled',updated_at=now() WHERE status='collecting' AND collect_until<=now()");
  if(process.env.CHP_AVAILABILITY_EMAIL_ENABLED!=="true")return;
+ return drainEmailQueue(db,send,false);
+}
+
+export async function processHumanAssistanceEmails(db=pool){
+ if(process.env.CHP_AVAILABILITY_EMAIL_ENABLED==="false")return;
+ return drainEmailQueue(db,async row=>{
+   let email;
+   try { email=await loadHumanAssistanceEmail(row.id,db); }
+   catch { throw Object.assign(new Error("Historial no disponible"),{retryable:true,definitive:true,history:true}); }
+   return sendHotelEmail(email);
+ },true);
+}
+
+async function drainEmailQueue(db,send,human){
+ const table=human?"public.human_assistance_emails":"public.availability_interests";
  // A lost response may already have been accepted by Brevo; do not resend
  // automatically when delivery is uncertain. Staff can review this in the panel.
- await db.query("UPDATE public.availability_interests SET notify_status='uncertain',last_error='Envío interrumpido; verificar proveedor',updated_at=now() WHERE notify_status='sending' AND locked_at<now()-interval '5 minutes'");
+ await db.query(`UPDATE ${table} SET notify_status='uncertain',last_error='Envío interrumpido; verificar proveedor',updated_at=now() WHERE notify_status='sending' AND locked_at<now()-interval '5 minutes'`);
  for(let i=0;i<10;i++){
-  const row=(await db.query("UPDATE public.availability_interests SET notify_status='sending',attempts=attempts+1,locked_at=now(),updated_at=now() WHERE id=(SELECT id FROM public.availability_interests WHERE status IN ('new','in_attention') AND notify_status='pending' AND next_attempt_at<=now() AND attempts<5 ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];
+  const row=(await db.query(`UPDATE ${table} SET notify_status='sending',attempts=attempts+1,locked_at=now(),updated_at=now() WHERE id=(SELECT id FROM ${table} WHERE ${human ? "" : "status IN ('new','in_attention') AND "}notify_status='pending' AND next_attempt_at<=now() AND attempts<5 ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`)).rows[0];
   if(!row)break;
   try{
    const id=await send(row);
+   if (human) {
+     await db.query(`UPDATE public.human_assistance_emails
+       SET notify_status='sent',notified_at=now(),provider_message_id=$2,
+           locked_at=NULL,last_error=NULL,updated_at=now()
+       WHERE id=$1 AND notify_status='sending'`,[row.id,id]);
+     continue;
+   }
    // Only a successful provider acceptance of a definitive consent may pause AI.
    await db.query(`WITH sent AS (
      UPDATE public.availability_interests SET notify_status='sent',notified_at=now(),provider_message_id=$2,locked_at=NULL,last_error=NULL,updated_at=now()
@@ -167,7 +193,7 @@ export async function processInterestEmails(db=pool,send=sendInterestEmail){
      AND (c.handoff_resolved_at IS NULL OR c.handoff_resolved_at<=m.created_at)`,[row.id,id,INVITE]);
   }catch(e){
    const status=e.retryable&&row.attempts<5?"pending":e.definitive?"failed":"uncertain";
-   await db.query("UPDATE public.availability_interests SET notify_status=$2,last_error=$3,next_attempt_at=now()+($4::int*interval '1 minute'),locked_at=NULL,updated_at=now() WHERE id=$1 AND notify_status='sending'",[row.id,status,e.retryable?"Límite temporal del proveedor":e.definitive?"Proveedor rechazó el correo":"Confirmación de envío incierta",Math.min(30,2**row.attempts)]);
+   await db.query(`UPDATE ${table} SET notify_status=$2,last_error=$3,next_attempt_at=now()+($4::int*interval '1 minute'),locked_at=NULL,updated_at=now() WHERE id=$1 AND notify_status='sending'`,[row.id,status,e.history?"Historial no disponible":e.retryable?"Límite temporal del proveedor":e.definitive?"Proveedor rechazó el correo":"Confirmación de envío incierta",Math.min(30,2**row.attempts)]);
   }
  }
 }
