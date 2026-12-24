@@ -1,0 +1,77 @@
+// Only read guest turns when resolving short follow-ups.
+function detect(value) {
+  const t = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  if (/\b(?:bonjour|bonsoir|salut|merci|je|nous|oui|avez|quels?|quelles?|combien|reserver|francais|tarifs?|hebergement|j’ai|enfants?|chambres?|nuits?|personnes?|parler|voudrais|dejeuner|piscine|disponibilite|s il vous plait|envoyez|avec)\b/.test(t.replace(/\bque\b/g,""))) return "fr";
+  if (/\b(?:ola|bom dia|boa tarde|boa noite|sim|nao|quero|gostaria|falar|pessoas?|quartos?|voces?|atendente|portugues|diarias?|custa|hospedagem|tem|cafe da manha|quais|obrigad[oa]|preciso|noites?|disponibilidade|criancas?|quanto|piscina disponivel)\b/.test(t)) return "pt";
+  if (/\b(?:hello|hi|hey there|good morning|good evening|i|we|can you|could you|do you|have|is it|is there|are there|what|how|which|air condition|swimming pool|breakfast|and the|services|amenities|rooms?|beds?|speak|human|help|someone|please|send|thanks|yes|nights?|guests?|availability|check in|prices?|rates?|book|children|adults|double|with)\b/.test(t)) return "en";
+  if (/\b(?:hola|buenas|buenos|quiero|quisiera|necesito|deseo|tienen|hay|que|desayuno|cuanto|incluido|gratis|habitacion(?:es)?|gracias|asesor|recepcion|humano|hablar|si|servicios|tarifas|precios|donde|como)\b/.test(t)) return "es";
+}
+export function guestLanguage(message, history=[]) {
+  const current = detect(message);
+  if(current) return current;
+  for(const row of [...history].reverse()){
+    if(row.author!=="client" && row.role!=="user") continue;
+    const lang=detect(row.content);
+    if(lang)return lang;
+  }
+  return "es";
+}
+
+const messages={
+ en:{
+  welcome:"Welcome to Casa Huéspedes Pimentel! 🌊 I can help with rooms, rates, services, directions, policies and local attractions. You can also ask for our PDF brochure. How can I help?",
+  human:"Of course! 😊 An advisor from Casa Huéspedes Pimentel will contact you here in a few minutes. For faster assistance, call our official number at +51 901 551 287.",
+  pdf:"Here is our Casa Huéspedes Pimentel brochure. 🌊",
+  scope:"I can help with the hotel and places to visit in Pimentel and Lambayeque. 😊",
+  presence:"I’m here! 😊 How can I help you?",
+  text:"Please send your question as a text message. 😊",
+  manual:"Our staff can review your request here. No booking or payment has been confirmed. 😊",
+  error:"I can’t verify that right now. You can ask for a staff member here. 😊",
+  ask:"To prepare your request, please provide ",
+  fields:["your room preference (or “no preference”)","check-in and check-out dates","adults and children with ages","the children’s ages"],
+  labels:["Your request","Room","Dates","Guests","Preferences"],
+  invite:"Would you like our staff to check availability? Reply “Yes, I do” to send your request. 😊",
+  soft:"You can say “I want to check availability” to request a review.",
+  sent:"Your request has been sent to our team. 😊",
+  registered:"We’ve recorded your request for review. This does not confirm a reservation. 😊",
+  declined:"Of course. You can keep asking about the hotel. 😊"
+ },
+ pt:{
+  welcome:"Boas-vindas à Casa Huéspedes Pimentel! 🌊 Posso ajudar com quartos, tarifas, serviços, localização, regras e turismo. Também pode pedir nossa revista em PDF. Como posso ajudar?",
+  human:"Claro! 😊 Em alguns minutos, um atendente da Casa Huéspedes Pimentel entrará em contato por aqui. Para atendimento mais rápido, ligue para o número oficial +51 901 551 287.",
+  pdf:"Aqui está a revista da Casa Huéspedes Pimentel. 🌊",
+  scope:"Posso ajudar com o hotel e atrações em Pimentel e Lambayeque. 😊",
+  presence:"Estou aqui! 😊 Como posso ajudar?",
+  text:"Envie sua pergunta por mensagem de texto, por favor. 😊",
+  manual:"Nossa equipe pode analisar seu pedido por aqui. Nenhuma reserva ou pagamento foi confirmado. 😊",
+  error:"Não consegui verificar essa informação agora. Pode solicitar um atendente por aqui. 😊",
+  ask:"Para preparar a solicitação, informe ",
+  fields:["o quarto desejado (ou “sem preferência”)","as datas de entrada e saída","quantos adultos e crianças e as idades","as idades das crianças"],
+  labels:["Sua solicitação","Quarto","Datas","Hóspedes","Preferências"],
+  invite:"Deseja que nossa equipe verifique a disponibilidade? Responda “Sim, quero” para enviar a solicitação. 😊",
+  soft:"Pode dizer “Quero consultar disponibilidade” para solicitar uma análise.",
+  sent:"Sua solicitação foi enviada à nossa equipe. 😊",
+  registered:"Registramos sua solicitação para análise. Isso não confirma uma reserva. 😊",
+  declined:"Claro. Pode continuar perguntando sobre a hospedagem. 😊"
+ },
+ fr:{
+  welcome:"Bienvenue à Casa Huéspedes Pimentel ! 🌊 Je peux vous renseigner sur les chambres, les tarifs, les services, l’accès, le règlement et les visites. Vous pouvez aussi demander notre brochure PDF. Comment puis-je vous aider ?",
+  human:"Bien sûr ! 😊 Un conseiller de Casa Huéspedes Pimentel vous contactera ici dans quelques minutes. Pour une réponse plus rapide, appelez notre numéro officiel au +51 901 551 287.",
+  pdf:"Voici la brochure de Casa Huéspedes Pimentel. 🌊",
+  scope:"Je peux vous renseigner sur l’hôtel et les visites à Pimentel et Lambayeque. 😊",
+  presence:"Je suis là ! 😊 Comment puis-je vous aider ?",
+  text:"Veuillez envoyer votre question par écrit. 😊",
+  manual:"Notre équipe peut examiner votre demande ici. Aucune réservation ni aucun paiement n’a été confirmé. 😊",
+  error:"Je ne peux pas vérifier cette information pour le moment. Vous pouvez demander un conseiller ici. 😊",
+  ask:"Pour préparer votre demande, veuillez indiquer ",
+  fields:["la chambre souhaitée (ou « sans préférence »)","vos dates d’arrivée et de départ","le nombre d’adultes et d’enfants et leurs âges","l’âge des enfants"],
+  labels:["Votre demande","Chambre","Dates","Voyageurs","Préférences"],
+  invite:"Souhaitez-vous que notre équipe vérifie les disponibilités ? Répondez « Oui, je veux » pour envoyer la demande. 😊",
+  soft:"Vous pouvez écrire « Je souhaite vérifier la disponibilité » pour demander une vérification.",
+  sent:"Votre demande a été envoyée à notre équipe. 😊",
+  registered:"Nous avons enregistré votre demande pour examen. Cela ne confirme pas une réservation. 😊",
+  declined:"Bien sûr. Vous pouvez continuer à poser vos questions sur l’hôtel. 😊"
+ }
+};
+export const localized=(lang,key,fallback)=>messages[lang]?.[key] ?? fallback;
+export const variants=key=>Object.values(messages).map(m=>m[key]);
