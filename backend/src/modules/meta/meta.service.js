@@ -1923,7 +1923,7 @@ export async function processMetaMessage(message, overrides = {}) {
         },
       });
       brochureEligible = result.mode === "consultation_information";
-      if (!mockedPersistence && incomingId && result.mode === "consultation_information" && (!result.estimated || directInterest(message.text))) {
+      if (!mockedPersistence && incomingId && result.mode === "consultation_information" && directInterest(message.text)) {
         result.reply = await addInterestInvitation(guestMessage,incomingId,result.reply,dependencies.db);
       }
       if (result.mode === "human_review_required" && consultationEnabled()) {

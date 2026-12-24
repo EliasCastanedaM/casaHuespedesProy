@@ -94,7 +94,7 @@ export async function interestTurn(message,incomingId,db=pool){
   const facts=await recentFacts(message,incomingId,db,false);
   if(!delivered(prior)||!hasOffer(prior.content)||missing(facts).length||!["es","en","fr","pt"].some(lang=>prior.content.includes(preparedReply(facts,"",lang))))
     return result(preparedReply(facts,localized(message.lang,"labels")?"":"Con gusto. 😊",message.lang));
-  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
+  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
   return result(registered);
  }
  if(decline(message.text)){
@@ -115,10 +115,10 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const key=[message.channel,message.externalUserId];
  const exists=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" LIMIT 1",key)).rows.length;
  if(exists)return reply;
-
+ const offered=offerForAnswer(message.text,reply);
  if(decline(message.text)||greeting(message.text))return reply;
  if(directInterest(message.text)&&!purePriceOrInfo(message.text))return prepareInterestOffer(message,incomingId,reply,db);
- // Only guests explicitly requesting availability or a booking enter preparation.
+ if(hasOffer(offered)&&!await activePreparation(message,incomingId,db,{includeSoft:true}))return reply+"\n\n"+localized(message.lang,"soft",SOFT_OFFER);
  return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

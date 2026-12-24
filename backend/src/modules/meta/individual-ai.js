@@ -9,9 +9,9 @@ export async function individualGrant(db, channel, user, incomingId = null) {
     WHERE c.channel=$1 AND c.external_user_id=$2
       AND c.handoff_active IS FALSE AND c.paused_by_general IS FALSE
       AND c.handoff_resolved_at > s.updated_at
-      AND ($3::text IS NULL OR EXISTS (
+      AND ($3::bigint IS NULL OR EXISTS (
         SELECT 1 FROM public.meta_messages m
-        WHERE m.id::text=$3 AND m.channel=c.channel AND m.external_user_id=c.external_user_id
+        WHERE m.id=$3 AND m.channel=c.channel AND m.external_user_id=c.external_user_id
           AND m.direction='incoming' AND m.created_at >= c.handoff_resolved_at
           AND (m.meta_timestamp IS NULL OR m.meta_timestamp >= c.handoff_resolved_at)
       ))`,

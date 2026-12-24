@@ -2,7 +2,7 @@
 // No HTTP, customer records, email or inventory access.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {planParty,describeParty} from "../src/modules/ai/ai.party.js";
+import {planParty,describeParty,partyFollowUp} from "../src/modules/ai/ai.party.js";
 import {stayEstimate,amountFollowUp} from "../src/modules/ai/ai.stay-estimate.js";
 import {isOpeningGreetingOnly} from "../src/modules/ai/ai.pricing.js";
 import {guestLanguage} from "../src/modules/ai/guest-language.js";
@@ -136,6 +136,14 @@ cases("políticas",seq(15),age=>assert.deepEqual(policyQuestionFocus("¿Cuánto 
 cases("turismo",["¿Qué hacer en Pimentel?","¿Qué lugares turísticos hay?","¿Qué museos puedo visitar?","¿Restaurantes en Pimentel?","¿Qué playas hay?","¿Dónde queda el muelle de Pimentel?","¿Qué visitar en Lambayeque?","¿Qué atractivos turísticos hay en Chiclayo?","¿Dónde comer en Pimentel?","¿Qué museos hay en Lambayeque?"],q=>assert.ok(formatTourismReply(q)));
 cases("pago",["Yape","Plin","Visa","efectivo","tarjetas","BCP","CCI","transferencia","cuenta bancaria","Mastercard"],q=>assert.equal(paymentInformationType("¿Aceptan "+q+"?"),"payment_information"));
 cases("contexto",seq(30),n=>{
+ const content=describeParty(plan({...triple,arrival:"2026-12-26",departure:"2026-12-28"}));
+ const follow=(q,c)=>partyFollowUp(q,[{author:"assistant",content:c}],catalog);
+ const first=follow("osea seria 480",content);
+ assert.match(first,/^Sí/);
+ const revised=follow(n+" noches",first);
+ assert.ok(revised.includes("S/ "+240*n));
+ assert.doesNotMatch(follow("9999",revised),/^Sí/);
+ assert.ok(follow("¿Y una noche más?",first).includes("S/ 720"));
  const yes=ask("O sea serían 480 soles");
  const corrected=ask("¿Y si fueran "+n+" noches?",yes);
  assert.ok(corrected.includes("S/ "+240*n));
@@ -158,3 +166,71 @@ cases("canales",["whatsapp","facebook","instagram","web","tiktok"].flatMap(chann
  assert.equal(await individualGrant(db,channel,"test",1),active&&["whatsapp","facebook","instagram"].includes(channel)?"one":null);
 });
 assert.equal(n,300);
+
+// 10 PDF groups × 5 date ranges × 6 preferences. The real consultation
+// entry point receives previous turns, with deterministic extraction fixtures.
+// The model, source records and scope response are substituted, not the solver.
+import {generateConsultationReply} from "../src/modules/ai/ai.service.js";
+import {REFERENCE_RATES} from "../src/modules/ai/ai.consultation.js";
+const fixture=catalog.map(c=>({...c,name:REFERENCE_RATES.find(r=>r.slug===c.slug).name,
+ price_per_night:c.occupancy_rates[c.capacity]}));
+const variants=[
+ ["Recomiéndame una opción",{}],
+ ["Queremos camas separadas",{separateBeds:true}],
+ ["Nos interesa la Doble",{requested:["doble"]}],
+ ["Preferimos la Familiar 1",{requested:["familiar"]}],
+ ["Queremos dos habitaciones",{roomCount:2}],
+ ["Llevamos una mascota",{pets:1}]
+];
+for(const [index,[adults,ages]] of pdf.entries())for(const [arrival,departure,base,web] of dates)
+for(const [preference,facts] of variants){
+ test("diálogo "+(index+1)+" "+arrival+" "+preference,async()=>{
+   const history=[{author:"client",content:"Hola"},{author:"assistant",content:"¡Hola! ¿En qué puedo ayudarte?"}];
+   const expected={adults,ages,requested:[],options:[],roomCount:null,separateBeds:false,
+     shareYoung:false,parentsShare:false,pets:0,arrival:null,departure:null,nights:null};
+   const turn=async (message,changes)=>{
+     Object.assign(expected,changes);
+     let extracted=false;
+     const answer=await generateConsultationReply({channel:"whatsapp",externalUserId:"private-case",message,history},{
+       loadCatalog:async()=>fixture,loadPolicies:async()=>rules,
+       respond:async(request,meta)=>{
+         assert.equal(request.tools,undefined);
+         if(meta.operation==="scope_classifier")return {output_text:"HOTEL"};
+         assert.ok(JSON.stringify(request.input).includes(message));
+         assert.ok(JSON.stringify(request.input).includes(history.at(-1).content.split("\n")[0]));
+         extracted=true;
+         return {output_text:JSON.stringify({reply:"",handoff:false,stay:expected})};
+       }
+     });
+     assert.ok(extracted);
+     assert.equal(answer.mode,"consultation_information");
+     assert.equal(answer.estimated,true);
+     assert.doesNotMatch(answer.reply,/reserva confirmada|tenemos disponibilidad|ya reserv|registré|consultar disponibilidad/i);
+     history.push({author:"client",content:message},{author:"assistant",content:answer.reply});
+     return answer.reply;
+   };
+   const first=await turn("Somos "+adults+" adultos"+(ages.length?" y menores de "+ages.join(" y ")+" años":"")+". ¿Qué nos recomiendas?",{});
+   assert.match(first,/Qué día llegas/);
+   const answer=await turn("Del "+arrival+" al "+departure+". "+preference+". ¿Cuánto sale?",{arrival,departure,...facts});
+   const planResult=plan(expected);
+   for(const result of planResult.plans){
+     let soles=(ages.filter(v=>v>=5&&v<=8).length+expected.pets)*20*(base+web);
+     for(const r of result.rooms){
+       const table=fixture.find(x=>x.slug===r.slug);
+       const paid=r.adults+r.ages.filter(v=>v>=9).length;
+       assert.ok(paid<=table.capacity);
+       soles+=table.occupancy_rates[paid]*base+prices.find(x=>x[0]===r.slug)[3]*web;
+       assert.ok(answer.includes(r.name));
+       if(expected.separateBeds)assert.ok(r.count<=r.beds);
+     }
+     if(expected.roomCount)assert.equal(result.rooms.length,2);
+     assert.equal(result.cents,soles*100);
+     assert.ok(answer.includes("S/ "+soles));
+   }
+   const changed=await turn("Cambio de planes. Solo vamos dos adultos, sin niños ni mascotas, una Matrimonial Estándar.",{
+     adults:2,ages:[],pets:0,roomCount:1,separateBeds:false,requested:["matrimonial"]
+   });
+   assert.ok(changed.includes("S/ "+(base*120+web*160)));
+   assert.doesNotMatch(changed,/mascota|edades|Familiar|Doble/);
+ });
+}

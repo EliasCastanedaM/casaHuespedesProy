@@ -378,7 +378,8 @@ export async function confirmGlobalReservationController(req, res, next) {
       windowPositionConfirmed: req.body?.window_position_confirmed === true,
     });
 
-    // An operator confirmation must never release a manual chat.
+    // Operator confirmation is a staff action. Leave this conversation manual.
+    await setHandoffState(conversation.channel, conversation.externalUserId, true);
     try {
       const saved = await sendAssistantMetaMessage(
         conversation.channel,

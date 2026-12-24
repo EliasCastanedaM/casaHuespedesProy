@@ -86,12 +86,12 @@ export function planParty(stay, catalog, rules={}) {
     }
     states=next;
     if(!roomCount||roomCount===n)plans.push(...(states.get(adults+"/"+ages.length)||[]));
-    if(!roomCount&&plans.length>=2&&plans.some(p=>!p.penalty))break;
+    if(!roomCount&&plans.some(p=>!p.penalty)&&(plans.length>=2||wanted.size===1))break;
   }
   plans.sort(rank);
   if(!plans.length)return {ask:"split"};
   const best=plans[0];
-  const alternative=plans.slice(1).sort((a,b)=>a.penalty-b.penalty||a.cents-b.cents||rank(a,b))[0];
+  const alternative=plans.slice(1).filter(p=>!wanted.size||best.penalty||!p.penalty).sort((a,b)=>a.penalty-b.penalty||a.cents-b.cents||rank(a,b))[0];
   return {plans:[best,alternative].filter(Boolean),people,length,dated,arrival,departure,
     children:ages.length,fees,petCost,web:days.some(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end),unmatched:best.penalty>0};
 }
@@ -110,19 +110,46 @@ export function describeParty(plan,lang="es"){
     pt:["Crianças de 5 a 8","Animais (sujeito a aprovação)","Dividindo cama com os pais","A tarifa precisa de validação. Deseja ajuda?","adultos","idades"],
     fr:["Enfants de 5 à 8 ans","Animaux (sous réserve)","Lit partagé avec les parents","Le tarif doit être vérifié. Souhaitez-vous de l’aide ?","adultes","âges"]
   })[lang]||[];
+  const parents=({es:"dos padres comparten una cama de 1½ plazas",en:"parents share a 1½ bed",pt:"pais compartilham uma cama de 1½ praça",fr:"les parents partagent un lit d’une place et demie"})[lang];
   if(plan.ask==="policy")return labels[3];
   if(plan.ask)return w[["party","ages","dates","split","special"].indexOf(plan.ask)];
   const dates=plan.dated?" · "+[plan.arrival,plan.departure].map(d=>d.split("-").reverse().join("/")).join(" – "):"";
-  const heading=w[plan.unmatched?13:5]+" · "+plan.people+" "+w[6]+dates;
+  const heading=w[plan.unmatched?13:5]+" · "+w[6]+": "+plan.people+dates;
   const lines=plan.plans.map(({rooms,cents},i)=>{
     const parts=rooms.map(r=>{
       const counts=new Map();
       for(const n of r.nightly)counts.set(n,(counts.get(n)||0)+(plan.dated?1:(plan.length||1)));
       const breakdown=[...counts].map(([n,k])=>k+" × S/ "+n).join(" + ");
-      return r.name+" ("+labels[4]+": "+r.adults+(r.ages.length?", "+labels[5]+": "+r.ages.join(", "):"")+(r.parentsShare?" · 2 → 1½": "")+(r.shared?" · "+labels[2]+" × "+r.shared:"")+", "+w[7]+": "+r.beds+") · "+breakdown;
+      return r.name+" ("+labels[4]+": "+r.adults+(r.ages.length?", "+labels[5]+": "+r.ages.join(", "):"")+(r.parentsShare?" · "+parents: "")+(r.shared?" · "+labels[2]+" × "+r.shared:"")+", "+w[7]+": "+r.beds+") · "+breakdown;
     });
     for(const [idx,fee] of [plan.fees,plan.petCost].entries())if(fee)parts.push(labels[idx]+" · "+(plan.length||1)+" × S/ "+fee);
     return (i+1)+". "+parts.join("\n+ ")+"\n"+w[plan.web?10:11]+" S/ "+cents/100+(plan.length?"":" "+w[8]);
   });
   return [heading,...lines,plan.dated?w[14]:w[2]].filter(Boolean).join("\n\n");
+}
+
+// Recreate a single adult-only estimate from trusted catalog data. Any change
+// in price or ambiguity falls back to full interpretation of the conversation.
+export function partyFollowUp(message, history, catalog, lang="es"){
+  if(lang!=="es")return null;
+  const last=history.at(-1);
+  if((last?.author??last?.role)!=="assistant")return null;
+  const prefix="Sí, así es 😊\n";
+  const previous=String(last.content||"").replace(/^Sí, así es 😊\n/,"");
+  const match=previous.match(/^Opciones de alojamiento · personas: (\d+) · (\d\d\/\d\d\/\d{4}) – (\d\d\/\d\d\/\d{4})\n\n1\. (.+?) \(adultos: (\d+), camas:/);
+  if(!match||match[1]!==match[5])return null;
+  const ref=REFERENCE_RATES.find(r=>r.name===match[4]);
+  if(!ref)return null;
+  const [arrival,departure]=match.slice(2,4).map(v=>v.split("/").reverse().join("-"));
+  const facts={adults:Number(match[1]),ages:[],arrival,departure,requested:[ref.slug],roomCount:1};
+  const plan=planParty(facts,catalog);
+  if(plan.plans?.length!==1||describeParty(plan)!==previous)return null;
+  const text=message.normalize("NFD").replace(/[\u0300-\u036f¿?¡!]/g,"").toLowerCase().trim();
+  const amount=text.match(/^(?:(?:o\s*sea|entonces|en total|serian?|sale|son|total)\s+)*(?:s\/\s*)?(\d{2,6})(?:[.,]00)?(?: soles)?(?: en total)?[.]?$/);
+  if(amount)return (Number(amount[1])*100===plan.plans[0].cents?prefix:"")+previous;
+  const change=text.match(/^(?:y |mejor |si fueran |por |para )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?( mas)?$/);
+  if(!change)return null;
+  const n=Number(change[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(change[1]);
+  if(n<1)return null;
+  return describeParty(planParty({...facts,departure:iso(Date.parse(change[2]?departure:arrival)+n*day)},catalog));
 }
