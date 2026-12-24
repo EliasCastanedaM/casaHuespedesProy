@@ -1,3 +1,4 @@
+import { welcomeLinks, HOTEL_WEBSITE } from "../src/modules/ai/ai.welcome-links.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CONSULTATION_WELCOME,consultationEnabled,REFERENCE_RATES,referenceRateReply,seaViewReferenceReply,officialHotelLinks,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
@@ -40,7 +41,7 @@ test("mode contract overrides historical booking and occupancy rules",()=>{
 
 
 test("approved welcome introduces assistant, services and the PDF without confirming reservations",()=>{
- assert.equal(CONSULTATION_WELCOME,"¡Hola! 👋 Bienvenido a Casa Huéspedes Pimentel. 🌊☀️\n\n¡Qué gusto tenerte por aquí! Soy tu asistente virtual y estaré encantado de ayudarte a planificar una estadía especial en Pimentel.\n\nPuedo ayudarte con:\n🛏️ Habitaciones, precios y recomendaciones.\n📸 Fotos y nuestra revista informativa en PDF.\n🏨 Servicios, horarios y políticas del hospedaje.\n📍 Ubicación y lugares turísticos.\n\nSi deseas consultar disponibilidad o realizar una reserva, puedo comunicarte con un asesor personal.\n\nCuéntame, ¿en qué puedo ayudarte hoy? 😊");
+ assert.equal(CONSULTATION_WELCOME,"¡Hola! 👋 Bienvenido a Casa Huéspedes Pimentel. 🌊☀️\n\n¡Qué gusto tenerte por aquí! Soy tu asistente virtual y estaré encantado de ayudarte a planificar una estadía especial en Pimentel.\n\nPuedo ayudarte con:\n🛏️ Habitaciones, precios y recomendaciones.\n📸 Fotos y nuestra revista informativa en PDF.\n🏨 Servicios, horarios y políticas del hospedaje.\n📍 Ubicación y lugares turísticos.\n\nSi deseas consultar disponibilidad o realizar una reserva, puedo comunicarte con un asesor personal.\n\nCuéntame, ¿en qué puedo ayudarte hoy? 😊"+welcomeLinks("es"));
  assert.ok(CONSULTATION_WELCOME.length < 1000);
 });
 
@@ -110,4 +111,16 @@ test("no inference from guest text, multiple options or requests to book",()=>{
 });
 test("check totals in the language of the stay",()=>{
  for(const [lang,prefix] of [["en","Yes"],["pt","Sim"],["fr","Oui"]])assert.ok(ask("480?",quote(1,lang),lang).startsWith(prefix));
+});
+
+test("welcome links include the configured official checkout only with a confirmation warning",()=>{
+ const url="https://express.culqi.com/pago/A863017EB2";
+ for(const lang of ["es","en","pt","fr"]){
+   const links=welcomeLinks(lang,url);
+   assert.ok(links.includes(url));
+   assert.ok(links.includes(HOTEL_WEBSITE));
+   assert.ok(links.indexOf(url)<links.indexOf(HOTEL_WEBSITE));
+   assert.doesNotMatch(welcomeLinks(lang,"https://example.org/pago/123"),/example\.org|Culqi/);
+ }
+ assert.match(welcomeLinks("es",url),/solo cuando nuestro asesor confirme la disponibilidad y el importe/);
 });
