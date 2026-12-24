@@ -378,7 +378,8 @@ export async function confirmGlobalReservationController(req, res, next) {
       windowPositionConfirmed: req.body?.window_position_confirmed === true,
     });
 
-    await setHandoffState(conversation.channel, conversation.externalUserId, false);
+    // Operator confirmation is a staff action. Leave this conversation manual.
+    await setHandoffState(conversation.channel, conversation.externalUserId, true);
     try {
       const saved = await sendAssistantMetaMessage(
         conversation.channel,
@@ -390,7 +391,7 @@ export async function confirmGlobalReservationController(req, res, next) {
         data: {
           message: saved,
           category: prepared.category,
-          handoff_active: false,
+          handoff_active: true,
         },
       });
     } catch (sendError) {
@@ -436,6 +437,9 @@ export async function getGeneralAttentionController(_req, res, next) {
 export async function setGeneralAttentionController(req, res, next) {
   try {
     const mode = req.body?.mode;
+    if (mode === "ai") return res.status(409).json({
+      success:false, message:"Activa la IA individualmente desde cada conversación."
+    });
     if (!["manual", "ai"].includes(mode)) {
       return res.status(400).json({ success: false, message: "El modo debe ser manual o ai." });
     }

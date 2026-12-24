@@ -1,3 +1,5 @@
+import { pool } from "../../config/db.js";
+import { individualGrant } from "../meta/individual-ai.js";
 import { timingSafeEqual } from "node:crypto";
 import { env } from "../../config/env.js";
 import { withAssistantEmoji } from "./ai.presentation.js";
@@ -60,12 +62,17 @@ export async function chatController(req, res, next) {
       });
     }
 
+    // This endpoint has no panel identity for web or TikTok. Stay silent.
+    const manual = () => res.json({success:true,data:{mode:"manual",reply:null}});
+    const grant = await individualGrant(pool,channel,externalUserId);
+    if (!grant) return manual();
     const result = await generateAiReply({
       channel,
       externalUserId,
       message,
     });
 
+    if (grant !== await individualGrant(pool,channel,externalUserId)) return manual();
     return res.json({
       success: true,
       data: { reply: withAssistantEmoji(result.reply), ...(result.image_url ? { image_url: result.image_url } : {}) },

@@ -469,7 +469,7 @@ export default function MessagesAdmin() {
       }
       setConversations((items) => items.map((item) =>
         conversationId(item) === selectedId
-          ? { ...item, handoff_active: false }
+          ? { ...item, handoff_active: response.data.data.handoff_active }
           : item
       ));
       setError("");
@@ -515,7 +515,7 @@ export default function MessagesAdmin() {
           <div>
             <p className="text-sm font-bold">Control general de atención</p>
             <p className="mt-1 text-xs text-[#52636a]">
-              Modo de nuevos chats: {generalMode === "manual" ? "Manual" : generalMode === "ai" ? "IA" : "No disponible"}. Afecta a todos los canales, sin borrar el historial.
+              Los chats nuevos se atienden en manual. Activa la IA solo desde la conversación elegida.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -524,8 +524,7 @@ export default function MessagesAdmin() {
               className="inline-flex items-center gap-2 border border-[#c8bca8] bg-white px-4 py-2 text-sm font-bold hover:bg-[#fbf6ec] disabled:opacity-50">
               <Headphones size={16} /> Manual para todos
             </button>
-            <button type="button" disabled={saving || generalMode === null}
-              onClick={() => void changeGeneralMode("ai")}
+            <button type="button" disabled title="La IA solo se habilita por conversación"
               className="inline-flex items-center gap-2 bg-[#003647] px-4 py-2 text-sm font-bold text-white hover:bg-[#075065] disabled:opacity-50">
               <Bot size={16} /> IA para todos
             </button>

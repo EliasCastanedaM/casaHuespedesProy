@@ -16,7 +16,7 @@ const groups=[
   [/\b(?:desayuno|breakfast)\b/,['desayuno-continental']],
   [/\b(?:bano|ducha|agua caliente|toallas?|papel higienico)\b/,['bano-privado']],
   [/\b(?:tv|television|netflix)\b/,['tv-netflix']],
-  [/\b(?:ventiladores?|ventilacion|fans?)\b/,['ventilador']],
+  [/\b(?:ventilador(?:es)?|ventilacion|fans?)\b/,['ventilador']],
   [/\b(?:cocina|kitchen)\b/,['cocina-compartida']],
   [/\bterraza\b/,['terraza']],
   [/\b(?:solarium|mobiliario exterior)\b/,['exteriores']],

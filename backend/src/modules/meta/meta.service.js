@@ -1,3 +1,4 @@
+import { individualGrant } from "./individual-ai.js";
 import {guestLanguage, localized, variants} from "../ai/guest-language.js";
 import { interestTurn, addInterestInvitation } from "../availabilityInterest/interest.service.js";
 import { enabled as availabilityInterestEnabled, INVITE, hasOffer, directInterest, isStayFactFragment } from "../availabilityInterest/interest.logic.js";
@@ -517,7 +518,7 @@ async function getHandoffState(channel, externalUserId, db = pool) {
       "SELECT handoff_active FROM meta_conversations WHERE channel = $1 AND external_user_id = $2 LIMIT 1;",
       [channel, externalUserId]
     );
-    return result.rows[0]?.handoff_active === true;
+    return result.rows[0]?.handoff_active !== false;
   } catch (error) {
     if (env.nodeEnv === "production") throw error;
 
@@ -1696,6 +1697,16 @@ export async function processMetaMessage(message, overrides = {}) {
     // A bulk attention change invalidates a turn already being generated.
     // Check again before every actual Meta send, including retries and parts.
     // An HTTP request already accepted by Meta cannot be recalled.
+    let confirmingHumanRequest = false;
+    if (!mockedPersistence) {
+      const readGrant = () => individualGrant(dependencies.db,message.channel,message.externalUserId,incomingId);
+      const initial = incomingId && await readGrant();
+      if (!initial) {
+        await dependencies.complete(message);
+        return { status: "handoff_active" };
+      }
+      dependencies.getHandoff = async () => (await readGrant()) !== initial;
+    }
     const readGeneral = overrides.getGeneralAttention ??
       (mockedPersistence ? null : () => getGeneralAttention(dependencies.db));
     const generalAttention = readGeneral ? await readGeneral() : null;
@@ -1703,7 +1714,8 @@ export async function processMetaMessage(message, overrides = {}) {
       const send = dependencies.sendReply;
       dependencies.sendReply = async (...args) => {
         const current = await readGeneral();
-        if (current.mode !== generalAttention.mode ||
+        if ((!mockedPersistence && !confirmingHumanRequest && await dependencies.getHandoff()) ||
+            current.mode !== generalAttention.mode ||
             String(current.updated_at) !== String(generalAttention.updated_at)) {
           throw Object.assign(new Error("El modo general cambió durante el turno."), {
             code: "META_GENERAL_ATTENTION_CHANGED", nonRetryable: true,
@@ -1813,8 +1825,13 @@ export async function processMetaMessage(message, overrides = {}) {
         }
         if (handoff) {
           // Persist before pausing AI so a database failure can retry this inbound turn.
+          if (!mockedPersistence && await dependencies.getHandoff()) {
+            await dependencies.complete(message);
+            return {status:"handoff_active"};
+          }
           await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
           await dependencies.setHandoff(message.channel, message.externalUserId, true);
+          confirmingHumanRequest = true;
         }
         const reply = handoff ? localized(lang,"human",HUMAN_ASSISTANCE_REPLY) : localized(lang,"presence",SPECIFIC_INQUIRY_REPLY);
         const outgoing = await dependencies.createOutgoing(message, reply, "assistant", incomingId);
@@ -1906,7 +1923,7 @@ export async function processMetaMessage(message, overrides = {}) {
         },
       });
       brochureEligible = result.mode === "consultation_information";
-      if (!mockedPersistence && incomingId && result.mode === "consultation_information" && (!result.estimated || directInterest(message.text))) {
+      if (!mockedPersistence && incomingId && result.mode === "consultation_information" && directInterest(message.text)) {
         result.reply = await addInterestInvitation(guestMessage,incomingId,result.reply,dependencies.db);
       }
       if (result.mode === "human_review_required" && consultationEnabled()) {

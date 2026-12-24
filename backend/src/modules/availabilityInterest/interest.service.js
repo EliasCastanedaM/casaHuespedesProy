@@ -10,7 +10,7 @@ const SOFT_OFFER="Si desea que administración revise la disponibilidad y la tar
 const purePriceOrInfo=v=>/\b(?:precio|precios|tarifa|tarifas|cu[aá]nto|costo|consulta|pregunt\w*|informaci[oó]n)\b/i.test(String(v??""));
 const SUMMARY="Resumen de su solicitud:";
 const greeting=v=>/^(?:hola(?:[,!\s]+(?:buenas(?: tardes| noches)?|buenos d[ií]as))?|buenas(?: tardes| noches)?|buenos d[ií]as|hello|hi)[!?.\s]*$/i.test(String(v??"").trim());
-const hasQuestion=v=>/[¿?]|\b(?:consulta|pregunt\w*|quisiera saber|deseo saber|quiero saber|lo q deseo|lo que deseo|informacion|información)\b|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b|\b(?:cu[aá]nto|precio|tarifa|costo|incluye)\b/i.test(String(v??"").trim());
+const hasQuestion=v=>/[¿?]|\b(?:consulta|pregunt\w*|quisiera saber|deseo saber|quiero saber|lo q deseo|lo que deseo|informacion|información)\b|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b|\b(?:cu[aá]nto|precios?|tarifas?|costos?|incluye|total|saldr[ií]a|recomiend\w*|cotiza\w*|presupuesto|ser[ií]an?\s+(?:s\/\s*)?\d+)\b/i.test(String(v??"").trim());
 async function recentFacts(message,incomingId,db,includeCurrent=true){
  const rows=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND notify_status=\'sent\'),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 40",[message.channel,message.externalUserId,incomingId])).rows.reverse();
  let recent=[];
@@ -94,7 +94,7 @@ export async function interestTurn(message,incomingId,db=pool){
   const facts=await recentFacts(message,incomingId,db,false);
   if(!delivered(prior)||!hasOffer(prior.content)||missing(facts).length||!["es","en","fr","pt"].some(lang=>prior.content.includes(preparedReply(facts,"",lang))))
     return result(preparedReply(facts,localized(message.lang,"labels")?"":"Con gusto. 😊",message.lang));
-  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,facts.reference_rate??null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
+  const inserted=await db.query("INSERT INTO public.availability_interests(channel,external_user_id,offer_message_id,consent_message_id,customer_name,room_name,reference_rate,dates_text,guests_text,preferences_text,status) VALUES($1,$2,$3,$4,(SELECT customer_name FROM public.meta_conversations WHERE channel=$1 AND external_user_id=$2 LIMIT 1),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id",[...key,prior.id,incomingId,facts.room_name??null,null,facts.dates_text??null,facts.guests_text??null,facts.preferences_text??null,"new"]);
   return result(registered);
  }
  if(decline(message.text)){
