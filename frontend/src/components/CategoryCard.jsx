@@ -1,3 +1,4 @@
+import RateNotice from "./RateNotice";
 import { seasonVisible, seasonLabel } from "../services/webSeasonPricing";
 import { Link } from "react-router-dom";
 import "./CategoryCard.css";
@@ -49,6 +50,7 @@ export default function CategoryCard({ category }) {
               <span className="ml-2 text-sm">por noche</span>
               <p className="mt-1 text-sm text-white">{seasonLabel}</p>
               <p className="text-sm font-bold text-white">Desayuno e IGV incluidos</p>
+              <RateNotice onDark />
             </div>
           )}
 
