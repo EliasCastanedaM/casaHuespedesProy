@@ -1677,3 +1677,13 @@ test("WhatsApp transient 131000 retries with bounded backoff and stops after acc
  assert.equal(sends,4);
  assert.deepEqual(delays,[500,2000,5000]);
 });
+
+
+test("coalesce only adjacent standalone stay facts, not questions or consent",async()=>{
+ const {hasFollowingStayFragment}=await import("../src/modules/meta/meta.service.js");
+ const message={channel:"whatsapp",externalUserId:"test",messageType:"text",text:"Iré con mi pareja"};
+ const db={query:async(sql,params)=>{assert.match(sql,/interval '8 seconds'/);assert.deepEqual(params,["whatsapp","test",10]);return {rows:[{message_type:"text",content:"Y es la próxima semana"}]};}};
+ assert.equal(await hasFollowingStayFragment(message,10,db),true);
+ assert.equal(await hasFollowingStayFragment({...message,text:"Sí, quiero"},10,{query:async()=>{throw Error("consent must not be grouped");}}),false);
+ assert.equal(await hasFollowingStayFragment(message,10,{query:async()=>({rows:[{message_type:"text",content:"¿Cuánto cuesta?"}]})}),false);
+});
