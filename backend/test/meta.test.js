@@ -613,7 +613,7 @@ test("un handoff activo pausa el bot y actualiza contexto sin responder", async 
   assert.equal(sends, 0);
 });
 
-test("la primera solicitud humana ofrece continuar una sola vez sin pausar la IA", async () => {
+test("la primera solicitud humana activa el modo manual y no llama a la IA", async () => {
   let handoff;
   let sentReply = "";
   let aiCalls = 0;
@@ -633,9 +633,10 @@ test("la primera solicitud humana ofrece continuar una sola vez sin pausar la IA
     })
   );
 
-  assert.equal(result.status, "human_assistance_offered");
-  assert.equal(handoff, undefined);
-  assert.match(sentReply, /persona/i);
+  assert.equal(result.status, "handoff_requested");
+  assert.equal(handoff.active, true);
+  assert.match(sentReply, /en unos minutos.*asesor/i);
+  assert.match(sentReply, /\\+51 901 551 287/);
   assert.equal(aiCalls, 0);
 });
 
