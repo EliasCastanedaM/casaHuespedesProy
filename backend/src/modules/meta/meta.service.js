@@ -1,5 +1,5 @@
 import { interestTurn, addInterestInvitation, prepareInterestOffer } from "../availabilityInterest/interest.service.js";
-import { enabled as availabilityInterestEnabled, INVITE, hasOffer } from "../availabilityInterest/interest.logic.js";
+import { enabled as availabilityInterestEnabled, INVITE, hasOffer, directInterest, isStayFactFragment } from "../availabilityInterest/interest.logic.js";
 import { consultationEnabled } from "../ai/ai.consultation.js";
 import { withAssistantEmoji } from "../ai/ai.presentation.js";
 import { SERVICES_PAGE_URL, SERVICES_IMAGE_URL, classifyServiceInquiry } from "../ai/ai.services-info.js";
@@ -1627,6 +1627,16 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
     LIMIT 1`,[message.channel,message.externalUserId,incomingId]);
   return newer.rows.length>0;
 }
+export async function hasFollowingStayFragment(message,incomingId,db=pool) {
+  if(!incomingId || message.messageType!=="text" || !isStayFactFragment(message.text)) return false;
+  const next=await db.query(`SELECT n.content,n.message_type FROM public.meta_messages i
+    JOIN public.meta_messages n ON n.channel=i.channel AND n.external_user_id=i.external_user_id
+      AND n.id>i.id AND n.direction='incoming' AND n.author='client'
+      AND n.created_at<=i.created_at+interval '8 seconds'
+    WHERE i.id=$3 AND i.channel=$1 AND i.external_user_id=$2
+    ORDER BY n.id ASC LIMIT 1`,[message.channel,message.externalUserId,incomingId]);
+  return next.rows[0]?.message_type==="text" && isStayFactFragment(next.rows[0].content);
+}
 export async function processMetaMessage(message, overrides = {}) {
   const mockedPersistence = overrides.claim !== undefined;
   const dependencies = {
@@ -1759,6 +1769,18 @@ export async function processMetaMessage(message, overrides = {}) {
       return { status: "handoff_active" };
     }
 
+    // Let closely spaced standalone guest facts share one answer, without skipping questions or consent.
+    if (!mockedPersistence && incomingId && consultationEnabled() && message.messageType === "text" && isStayFactFragment(message.text)) {
+      await dependencies.sleep(3500);
+      if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
+        await dependencies.complete(message);
+        return {status:"handoff_active"};
+      }
+      if (await hasFollowingStayFragment(message,incomingId,dependencies.db)) {
+        await dependencies.complete(message);
+        return {status:"grouped_stay_facts"};
+      }
+    }
     // Explicit availability consent is separate from generic human assistance.
     if (!mockedPersistence && incomingId) {
       const interest = await interestTurn(message,incomingId,dependencies.db);
@@ -1878,8 +1900,8 @@ export async function processMetaMessage(message, overrides = {}) {
       if (result.mode === "human_review_required" && consultationEnabled()) {
         // Model requests for review are not authorization to pause consultation.
         reply = result.reply;
-        if (availabilityInterestEnabled()) reply = !mockedPersistence && incomingId
-          ? await prepareInterestOffer(message,incomingId,reply,dependencies.db)
+        if (availabilityInterestEnabled() && directInterest(message.text)) reply = !mockedPersistence && incomingId
+          ? await addInterestInvitation(message,incomingId,reply,dependencies.db)
           : (hasOffer(reply) ? reply : reply+"\n\n"+INVITE);
       } else if (result.mode === "human_review_required") {
         // La IA puede solicitar revisión mientras el personal toma el chat
