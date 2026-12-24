@@ -32,14 +32,14 @@ export async function setGeneralAttention(mode, db = pool) {
     if (settings.rows.length !== 1) throw new Error("Configuración general no disponible.");
     const updated = await client.query(
       `UPDATE public.meta_conversations
-       SET handoff_active = $1,
+       SET handoff_active = $1, paused_by_general = $1,
            handoff_requested_at = CASE WHEN $1 THEN CURRENT_TIMESTAMP ELSE handoff_requested_at END,
            handoff_resolved_at = CASE WHEN $1 THEN NULL ELSE CURRENT_TIMESTAMP END,
            updated_at = CURRENT_TIMESTAMP
        WHERE channel = ANY($2::text[])
          AND handoff_active IS DISTINCT FROM $1
          -- Global IA changes the default but keeps conversations already in manual handoff.
-         AND ($1 IS TRUE OR handoff_active IS DISTINCT FROM TRUE)`,
+         AND ($1 IS TRUE OR paused_by_general IS TRUE)`,
       [active, CHANNELS]
     );
     // Igual que el control individual existente: liberar borradores sin
