@@ -1,13 +1,13 @@
-export const HUMAN_ATTENTION_PHONE = "+51 943 030 098";
+export const HUMAN_ATTENTION_PHONE = "+51 901 551 287";
 
 export const SPECIFIC_INQUIRY_REPLY =
   "Claro 😊. Pregúntame lo que necesites sobre habitaciones, tarifas, servicios, ubicación o políticas.";
 
 export const HUMAN_ASSISTANCE_OFFER =
-  "Claro 😊. También puedo ayudarte por aquí con las consultas del hospedaje. Si prefieres hablar con una persona, con gusto te comparto el número de atención.";
+  "Claro 😊. Si prefieres atención humana, puedo avisar a un asesor para que continúe contigo por aquí. ¿Deseas que te contacte?";
 
 export const HUMAN_ASSISTANCE_REPLY =
-  "Por supuesto 😊. Para recibir atención humana, puedes comunicarte con el señor Pepe, dueño del hotel, al " + HUMAN_ATTENTION_PHONE + ".";
+  "Listo 😊. Ya registré tu solicitud y en unos minutos un asesor de Casa Huéspedes Pimentel se comunicará contigo. Si deseas atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
 
 function normalize(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
