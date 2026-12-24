@@ -476,7 +476,7 @@ async function releaseMessageClaim(message, error = null, db = pool) {
        SET status = 'failed',
            error_detail = $3,
            -- En un recovery no se conserva el phone_number_id en esta tabla.
-           -- Un fallo por emisor incorrecto debe permanecer terminal.
+           -- No repetir rechazos definitivos de autorización o emisor.
            processing_attempts = CASE WHEN $4 THEN $5 ELSE processing_attempts END,
            updated_at = CURRENT_TIMESTAMP
        WHERE channel = $1 AND meta_message_id = $2 AND direction = 'incoming';`,
@@ -484,7 +484,7 @@ async function releaseMessageClaim(message, error = null, db = pool) {
         message.channel,
         message.messageId,
         cleanText(error?.message || error).slice(0, 1000) || null,
-        error?.code === "WA_PHONE_NUMBER_MISMATCH",
+        error?.code === "WA_PHONE_NUMBER_MISMATCH" || error?.nonRetryable === true,
         MAX_PROCESSING_ATTEMPTS,
       ]
     );
@@ -987,9 +987,11 @@ async function graphPost(path, accessToken, payload) {
   const responseText = await response.text();
   if (!response.ok) {
     let graphErrorCode = null;
+    let authorizationDenied = false;
     try {
       const parsed = JSON.parse(responseText);
       const code = Number(parsed?.error?.code);
+      authorizationDenied = code === 100 && /^Authorization Error\b/i.test(parsed?.error?.message || "");
       if (Number.isInteger(code) && code > 0) graphErrorCode = code;
     } catch {
       // Meta puede devolver un cuerpo que no sea JSON.
@@ -1000,7 +1002,7 @@ async function graphPost(path, accessToken, payload) {
     );
     // Repetir el mismo token inválido o un mensaje fuera de la ventana
     // de servicio no resuelve la causa y puede generar peticiones duplicadas.
-    error.nonRetryable = [401, 403].includes(response.status) ||
+    error.nonRetryable = authorizationDenied || [401, 403].includes(response.status) ||
       [190, 131047].includes(graphErrorCode);
     if (graphErrorCode !== null) error.graphErrorCode = graphErrorCode;
     throw error;
