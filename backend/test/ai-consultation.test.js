@@ -79,3 +79,35 @@ test("estimate uses published nights and corrects a suggested amount",()=>{
  assert.match(stayEstimate({arrival:"2026-12-25",departure:"2026-12-27",options}),/= S\/ 430/);
  assert.doesNotMatch(stayEstimate({arrival:"2026-12-28",departure:"2026-12-26",options}),/S\//);
 });
+
+import {guestLanguage} from "../src/modules/ai/guest-language.js";
+const quote=(rooms=1,lang="es")=>stayEstimate({arrival:"2026-12-26",departure:"2026-12-28",options:[{slug:"triple",rooms}]},lang);
+const ask=(message,content,lang="es")=>amountFollowUp(message,[{author:"assistant",content}],lang);
+test("guest checks the total again and corrects the length of the stay",()=>{
+ const first=ask("osea seria 480",quote());
+ assert.match(ask("¿Y si fueran 3 noches?",first),/29\/12\/2026[\s\S]*S\/ 720/);
+ assert.match(ask("¿entonces 480 soles en total?",first),/^Sí/);
+ assert.match(ask("¿Cuánto me saldría en total?",quote()),/S\/ 480/);
+});
+test("change dates across a rate boundary and retain both rooms",()=>{
+ const revised=ask("Mejor del 25/12/2026 al 27/12/2026",quote(2));
+ assert.match(revised,/S\/ 860/);
+ assert.match(ask("¿Serían S\/ 860,00?",revised),/^Sí/);
+ assert.doesNotMatch(ask("¿960?",revised),/^Sí/);
+});
+test("a date-specific sea view request reaches the estimate flow",()=>{
+ assert.equal(seaViewReferenceReply("¿Cuánto cuesta una habitación con vista al mar por 2 noches?"),null);
+});
+test("web assistant history and Spanish after a language change",()=>{
+ assert.equal(guestLanguage("dos noches",[{role:"user",content:"Hello"}]),"es");
+ assert.match(amountFollowUp("480",[{role:"assistant",content:quote()}]),/^Sí/);
+});
+test("no inference from guest text, multiple options or requests to book",()=>{
+ assert.equal(amountFollowUp("480",[{author:"client",content:quote()}]),null);
+ assert.equal(ask("resérvala por 480",quote()),null);
+ assert.equal(ask("480",quote()+"\n"+quote(2)),null);
+ assert.equal(ask("¿Y si fueran 3 noches?",quote()+"\n"+quote(2)),null);
+});
+test("check totals in the language of the stay",()=>{
+ for(const [lang,prefix] of [["en","Yes"],["pt","Sim"],["fr","Oui"]])assert.ok(ask("480?",quote(1,lang),lang).startsWith(prefix));
+});

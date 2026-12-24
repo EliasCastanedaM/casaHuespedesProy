@@ -28,6 +28,7 @@ export function seaViewInquiry(message) {
 export function seaViewReferenceReply(message) {
   if(!seaViewInquiry(message))return null;
   const t=clean(message), r=REFERENCE_RATES.find(x=>x.slug==="familiar-2");
+  if (/\d|\b(?:noches?|hoy|manana|fechas?|dias?|semana|total|adultos?|personas?|ninos?)\b/.test(t))return null;
   if (/\b(?:piscina|desayuno|estacionamiento|mascotas?|pago|cancelar|descuento|comparar|cocina)\b/.test(t)) return null;
   return info((/\bdepartamentos?\b/.test(t)?"No tenemos una categoría publicada como departamento. ":"")+
     "La categoría Familiar 2 figura con vista al mar y acceso directo a la terraza compartida. No puedo garantizar esa vista en otras habitaciones sin confirmación de administración. "+

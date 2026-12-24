@@ -52,12 +52,18 @@ export function stayEstimate(stay, lang="es") {
 // Resolve a bare amount against the immediately preceding, unambiguous quote.
 // Ignore amounts from guests as pricing inputs, including incorrect guesses.
 export function amountFollowUp(message,history,lang="es"){
-  const t=String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[¿?¡!,]/g," ").trim();
-  const match=t.match(/^(?:(?:o\s*sea|entonces|en total|seria[n]?|son|sale|so|that is|entao|donc|seriam|total|de)\s+)*(?:s\/\.?\s*)?(\d{2,6})(?:\.00)?(?:\s+soles)?\s*\.?$/);
+  const t=String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/,00(?=\D|$)/g,".00").replace(/[¿?¡!,]/g," ").replace(/\s+/g," ").trim();
+  const match=t.match(/^(?:(?:o\s*sea|entonces|en total|seria[n]?|son|sale|so|that is|entao|donc|seriam|total|de)\s+)*(?:s\/\.?\s*)?(\d{2,6})(?:\.00)?(?:\s+soles)?(?:\s+en total)?\s*\.?$/);
   const last=history?.at(-1);
-  if(!match || last?.author!=="assistant")return null;
-  const reply=last.content || "";
+  if((last?.author ?? last?.role)!=="assistant")return null;
   const w=words[lang] || words.es;
+  const prefix=w[7]+" 😊\n";
+  const raw=last.content || "";
+  const reply=raw.startsWith(prefix)?raw.slice(prefix.length):raw;
+  const duration=t.match(/^(?:y |mejor |serian |en realidad |son |por |para |si fueran |si son |si fuera |si es |solo )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?\.?$/);
+  const range=t.match(/^(?:mejor |seria |en realidad |cambio )?del? (\d{1,2}\/\d{1,2}\/\d{4}) al? (\d{1,2}\/\d{1,2}\/\d{4})\.?$/);
+  const repeat=/^(?:y )?(?:cuanto (?:me )?(?:saldria|seria|sale|es|cuesta)|cuanto|total|el total)(?: en total)?$/.test(t);
+  if(!match && !duration && !range && !repeat)return null;
   const categories=REFERENCE_RATES.filter(r=>reply.includes(r.name));
   if(categories.length!==1)return null;
   const category=categories[0];
@@ -69,9 +75,21 @@ export function amountFollowUp(message,history,lang="es"){
     const rooms=Number(reply.match(/ · (\d+) (?:habitaciones|rooms|quartos|chambres)/)?.[1]||1);
     const exact=stayEstimate({arrival:start,departure:end,options:[{slug:category.slug,rooms}]},lang);
     if(!exact || !reply.startsWith(exact))return null;
-    details=exact.split("\n")[2];
-    total=Number(details?.split(" = S/ ")[1]);
+    const options=[{slug:category.slug,rooms}];
+    if(range){
+      const [arrival,departure]=range.slice(1).map(v=>v.split("/").reverse().map(n=>n.padStart(2,"0")).join("-"));
+      return stayEstimate({arrival,departure,options},lang);
+    }
+    if(duration){
+      const n=Number(duration[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(duration[1]);
+      if(n<1 || n>60)return null;
+      const departure=new Date(Date.parse(start)+n*86400000).toISOString().slice(0,10);
+      return stayEstimate({arrival:start,departure,options},lang);
+    }
+    total=Number(exact.split("\n")[2]?.split(" = S/ ")[1]);
+    return match && Number(match[1])===total?prefix+exact:exact;
   }else{
+    if(!match && !repeat)return null;
     const nightly=reply.match(/S\/\s*(\d+)(?:\.00)? por noche\b/i);
     const nights=reply.match(/\b(\d+) noches?\b/i);
     if(!nightly || !nights || (reply.match(/S\//g)||[]).length!==1 ||
@@ -82,5 +100,5 @@ export function amountFollowUp(message,history,lang="es"){
     details=nightsText(n,w)+" × "+money(rate)+" = "+money(total);
   }
   if(!total)return null;
-  return (Number(match[1])===total?w[7]+" 😊":w[0])+" · "+category.name+"\n"+details+"\n\n"+w[5];
+  return (Number(match?.[1])===total?w[7]+" 😊":w[0])+" · "+category.name+"\n"+details+"\n\n"+w[5];
 }

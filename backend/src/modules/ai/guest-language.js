@@ -4,7 +4,7 @@ function detect(value) {
   if (/\b(?:bonjour|bonsoir|salut|merci|je|nous|oui|avez|quels?|quelles?|combien|reserver|francais|tarifs?|hebergement|j’ai|enfants?|chambres?|nuits?|personnes?|parler|voudrais|dejeuner|piscine|disponibilite|s il vous plait|envoyez|avec)\b/.test(t.replace(/\bque\b/g,""))) return "fr";
   if (/\b(?:ola|bom dia|boa tarde|boa noite|sim|nao|quero|gostaria|falar|pessoas?|quartos?|voces?|atendente|portugues|diarias?|custa|hospedagem|tem|cafe da manha|quais|obrigad[oa]|preciso|noites?|disponibilidade|criancas?|quanto|piscina disponivel)\b/.test(t)) return "pt";
   if (/\b(?:hello|hi|hey there|good morning|good evening|i|we|can you|could you|do you|have|is it|is there|are there|what|how|which|air condition|swimming pool|breakfast|and the|services|amenities|rooms?|beds?|speak|human|help|someone|please|send|thanks|yes|nights?|guests?|availability|check in|prices?|rates?|book|children|adults|double|with)\b/.test(t)) return "en";
-  if (/\b(?:hola|buenas|buenos|quiero|quisiera|necesito|deseo|tienen|hay|que|desayuno|cuanto|incluido|gratis|habitacion(?:es)?|gracias|asesor|recepcion|humano|hablar|si|servicios|tarifas|precios|donde|como)\b/.test(t)) return "es";
+  if (/\b(?:noches?|personas?|saldria|hospedarme|hospedarse|hola|buenas|buenos|quiero|quisiera|necesito|deseo|tienen|hay|que|desayuno|cuanto|incluido|gratis|habitacion(?:es)?|gracias|asesor|recepcion|humano|hablar|si|servicios|tarifas|precios|donde|como)\b/.test(t)) return "es";
 }
 export function guestLanguage(message, history=[]) {
   const current = detect(message);
