@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {CONSULTATION_WELCOME,consultationEnabled,REFERENCE_RATES,referenceRateReply,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
+import {CONSULTATION_WELCOME,consultationEnabled,REFERENCE_RATES,referenceRateReply,seaViewReferenceReply,officialHotelLinks,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
 test("consultation mode explicitly enabled and all six rates authoritative",()=>{
  assert.equal(consultationEnabled({}),false);
  assert.equal(consultationEnabled({CHP_CONSULTATION_ONLY:"true"}),true);
@@ -42,4 +42,26 @@ test("mode contract overrides historical booking and occupancy rules",()=>{
 test("approved welcome introduces assistant, services and the PDF without confirming reservations",()=>{
  assert.equal(CONSULTATION_WELCOME,"¡Hola! 👋 Bienvenido(a) a Casa Huéspedes Pimentel. 🌊☀️\n\nSoy tu asistente virtual y estoy aquí para ayudarte a planificar una estancia agradable con nosotros.\n\nPuedo brindarte información sobre:\n\n🛏️ Habitaciones y tarifas.\n📅 Consultas de disponibilidad.\n🏨 Servicios y comodidades.\n📍 Ubicación y cómo llegar.\n📋 Horarios y políticas del hospedaje.\n🌴 Lugares turísticos y actividades en Pimentel.\n\n📖 Si deseas más información, puedes pedirme nuestra revista informativa en PDF para conocer el hospedaje y sus instalaciones.\n\n¿En qué puedo ayudarte hoy? 😊");
  assert.ok(CONSULTATION_WELCOME.length < 1000);
+});
+
+test("specific sea view request does not return the whole room catalog; season labeled as web",()=>{
+ const q="Lo q deseo es la tarifa de habitación con vista al mar";
+ assert.equal(referenceRateReply(q),null);
+ const r=seaViewReferenceReply(q);
+ assert.match(r.reply,/Familiar 2/);
+ assert.match(r.reply,/terraza compartida/);
+ assert.match(r.reply,/S\/ 280/);
+ assert.match(r.reply,/26\/12\/2026 al 15\/03\/2027/);
+ assert.match(r.reply,/web/);
+ assert.match(r.reply,/tarifa base referencial es S\/ 240/);
+ assert.doesNotMatch(r.reply,/Matrimonial Estándar|Familiar 1/);
+ assert.match(seaViewReferenceReply("Una consulta,yo había preguntado acerca de un departamento con vista al mar").reply,/No tenemos una categoría publicada como departamento/);
+ assert.equal(seaViewReferenceReply("¿Tiene piscina la habitación con vista al mar?"),null);
+});
+test("base pricing distinguishes published seasonal web rates; official links use the custom domain",()=>{
+ const r=referenceRateReply("Precio de la matrimonial ejecutiva");
+ assert.match(r.reply,/Tarifas base:/);
+ assert.match(r.reply,/S\/ 140/);
+ assert.match(r.reply,/S\/ 180/);
+ assert.equal(officialHotelLinks("https://casa-huespedes-proy.vercel.app/habitaciones"),"https://www.casahuespedespimentel.com/habitaciones");
 });
