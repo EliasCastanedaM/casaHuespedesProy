@@ -20,6 +20,7 @@ import { isOpeningGreetingOnly } from "../ai/ai.pricing.js";
 import {
   HUMAN_ASSISTANCE_OFFER, HUMAN_ASSISTANCE_REPLY, SPECIFIC_INQUIRY_REPLY,
   isHumanAssistanceRequest, isHumanContactConfirmation, isContinueWithAiConfirmation,
+  isReservationContactRequest, reservationChoiceOffer, reservationContinueReply, reservationChoiceAction,
 } from "../ai/ai.human-assistance.js";
 import {
   sendInstagramMessageParts,
@@ -1812,7 +1813,20 @@ export async function processMetaMessage(message, overrides = {}) {
     const lang = consultationEnabled() ? guestLanguage(message.text,recent||[]) : "es";
     const guestMessage = {...message,lang};
     if (message.messageType === "text") {
-      const direct = isHumanHandoffRequest(message.text);
+      const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
+      const choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
+      const direct = choice === "human" || (choice === null && isHumanHandoffRequest(message.text));
+      if (consultationEnabled() && !direct && (choice || isReservationContactRequest(message.text))) {
+        if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
+          await dependencies.complete(message);
+          return {status:"handoff_active"};
+        }
+        const reply = choice === "ai" ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
+        const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
+        await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
+        await dependencies.complete(message);
+        return {status:"replied"};
+      }
       const yes = isHumanContactConfirmation(message.text);
       const no = isContinueWithAiConfirmation(message.text);
       const pending = !direct && (yes || no) &&

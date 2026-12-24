@@ -7,7 +7,7 @@ import { humanReviewReply } from "../src/modules/ai/ai.guest-rules.js";
 import { processMetaMessage, getHumanAssistanceContext } from "../src/modules/meta/meta.service.js";
 import {
   HUMAN_ASSISTANCE_OFFER, HUMAN_ASSISTANCE_REPLY, SPECIFIC_INQUIRY_REPLY,
-  isHumanAssistanceRequest, isSpecificInquiryRequest,
+  isHumanAssistanceRequest, isSpecificInquiryRequest, reservationChoiceOffer, reservationContinueReply, reservationChoiceAction, isReservationContactRequest,
 } from "../src/modules/ai/ai.human-assistance.js";
 
 function fixture(channel) {
@@ -156,4 +156,54 @@ test("las instrucciones y la revisión humana usan el contacto aprobado del due�
   assert.equal(isHumanAssistanceRequest("Quiero atención humana"), true);
   assert.equal(isHumanAssistanceRequest("Quiero una habitación para 1 persona"), false);
   assert.equal(isHumanAssistanceRequest("Prefiero una habitación para dos personas"), false);
+});
+
+
+test("reservation and availability choice: distinguish advice, explicit consent and ambiguous yes",()=>{
+ for(const q of ["quiero reservar","¿Cómo puedo reservar?","Quiero consultar disponibilidad","¿Tienen habitaciones disponibles para mañana?","I want to book","Quero reservar","Je voudrais réserver"])
+   assert.equal(isReservationContactRequest(q),true,q);
+ for(const q of ["información para hospedarme","¿Cuánto cuesta reservar una Triple?","Quiero reservar un vuelo","No quiero reservar","Necesito fotos","Ya pagué"])
+   assert.equal(isReservationContactRequest(q),false,q);
+ const history=[{author:"assistant",content:reservationChoiceOffer()}];
+ for(const q of ["2","opción 2","asesor personal","Quiero un asesor personal"])assert.equal(reservationChoiceAction(q,history),"human",q);
+ for(const q of ["1","opción 1","Seguir con el asistente virtual","Prefiero continuar contigo"])assert.equal(reservationChoiceAction(q,history),"ai",q);
+ for(const q of ["sí","sí quiero","ok"])assert.equal(reservationChoiceAction(q,history),"clarify",q);
+ assert.equal(reservationChoiceAction("2",[]),null);
+ assert.equal(reservationChoiceAction("2",[...history,{author:"admin",content:"Hola"}]),null);
+ assert.equal(reservationChoiceAction("¿Cuánto cuesta una Triple?",history),null);
+ for(const lang of ["en","pt","fr"])assert.equal(reservationChoiceAction("2",[{author:"assistant",content:reservationChoiceOffer(lang)}],lang),"human");
+});
+
+test("three Meta channels offer a choice, notify once on human selection, and then stop",async()=>{
+ const saved=process.env.CHP_CONSULTATION_ONLY;
+ process.env.CHP_CONSULTATION_ONLY="true";
+ try{
+  for(const channel of ["whatsapp","instagram","facebook"]){
+   const f=fixture(channel), alerts=[];
+   let i=600;
+   const turn=(message)=>processMetaMessage(f.incoming(message,++i),f.dependencies(i,{
+     loadHistory:async()=>f.outbox.map(o=>({author:"assistant",content:o.content})),
+     notifyHumanAssistance:async(message,id)=>alerts.push(id)
+   }));
+   assert.equal((await turn("Quiero reservar")).status,"replied");
+   assert.equal(f.sent.at(-1),reservationChoiceOffer());
+   assert.equal(f.handoff(),false);
+   assert.equal(alerts.length,0);
+   assert.equal((await turn("Sí")).status,"replied");
+   assert.equal(f.sent.at(-1),reservationChoiceOffer());
+   assert.equal(alerts.length,0);
+   assert.equal((await turn("1")).status,"replied");
+   assert.equal(f.sent.at(-1),reservationContinueReply());
+   assert.equal(f.handoff(),false);
+   await turn("¿Cuánto cuesta la Triple?");
+   assert.ok(f.generated.includes("¿Cuánto cuesta la Triple?"));
+   await turn("Quiero consultar disponibilidad");
+   assert.equal((await turn("2")).status,"handoff_requested");
+   assert.equal(f.sent.at(-1),HUMAN_ASSISTANCE_REPLY);
+   assert.equal(alerts.length,1);
+   assert.equal(f.handoff(),true);
+   assert.equal((await turn("Quiero reservar")).status,"handoff_active");
+   assert.equal(alerts.length,1);
+  }
+ }finally{if(saved===undefined)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=saved;}
 });
