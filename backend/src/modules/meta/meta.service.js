@@ -1,3 +1,4 @@
+import {guestLanguage, localized, variants} from "../ai/guest-language.js";
 import { interestTurn, addInterestInvitation } from "../availabilityInterest/interest.service.js";
 import { enabled as availabilityInterestEnabled, INVITE, hasOffer, directInterest, isStayFactFragment } from "../availabilityInterest/interest.logic.js";
 import { consultationEnabled } from "../ai/ai.consultation.js";
@@ -1721,7 +1722,7 @@ export async function processMetaMessage(message, overrides = {}) {
         // Un operador pudo contestar desde WhatsApp Business o el panel
         // durante la caída. No recuperar respuestas automáticas bajo handoff.
         if (await dependencies.getHandoff(message.channel, message.externalUserId) &&
-            (existingOutgoing.content !== HUMAN_ASSISTANCE_REPLY || generalAttention?.mode === "manual")) {
+            (![HUMAN_ASSISTANCE_REPLY,...variants("human")].includes(existingOutgoing.content) || generalAttention?.mode === "manual")) {
           await dependencies.complete(message);
           return { status: "handoff_active_during_recovery" };
         }
@@ -1783,6 +1784,19 @@ export async function processMetaMessage(message, overrides = {}) {
         return {status:"grouped_stay_facts"};
       }
     }
+    // Reuse a bounded, channel-specific history across language, interest and AI.
+    // Only earlier, delivered messages are relevant to this turn.
+    const recent = !mockedPersistence && incomingId && consultationEnabled()
+      ? (await dependencies.db.query(
+          `SELECT author,content,created_at FROM public.meta_messages
+           WHERE channel=$1 AND external_user_id=$2 AND id<$3
+             AND created_at>=now()-interval '24 hours' AND message_type='text'
+             AND author IN ('client','assistant','admin') AND content<>''
+             AND (direction='incoming' OR status IN ('sent','delivered','read'))
+           ORDER BY id DESC LIMIT 12`,[message.channel,message.externalUserId,incomingId]
+        )).rows.reverse() : null;
+    const lang = consultationEnabled() ? guestLanguage(message.text,recent||[]) : "es";
+    const guestMessage = {...message,lang};
     if (message.messageType === "text") {
       const direct = isHumanHandoffRequest(message.text);
       const yes = isHumanContactConfirmation(message.text);
@@ -1800,7 +1814,7 @@ export async function processMetaMessage(message, overrides = {}) {
           await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
           await dependencies.setHandoff(message.channel, message.externalUserId, true);
         }
-        const reply = handoff ? HUMAN_ASSISTANCE_REPLY : SPECIFIC_INQUIRY_REPLY;
+        const reply = handoff ? localized(lang,"human",HUMAN_ASSISTANCE_REPLY) : localized(lang,"presence",SPECIFIC_INQUIRY_REPLY);
         const outgoing = await dependencies.createOutgoing(message, reply, "assistant", incomingId);
         await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
         await dependencies.complete(message);
@@ -1810,7 +1824,7 @@ export async function processMetaMessage(message, overrides = {}) {
 
     // Explicit availability consent is separate from generic human assistance.
     if (!mockedPersistence && incomingId) {
-      const interest = await interestTurn(message,incomingId,dependencies.db);
+      const interest = await interestTurn(guestMessage,incomingId,dependencies.db);
       if (interest) {
         if (interest.skip) {
           await dependencies.complete(message);
@@ -1830,7 +1844,7 @@ export async function processMetaMessage(message, overrides = {}) {
     if (message.messageType !== "text") {
       const outgoing = await dependencies.createOutgoing(
         message,
-        UNSUPPORTED_MESSAGE_REPLY,
+        localized(lang,"text",UNSUPPORTED_MESSAGE_REPLY),
         "assistant",
         incomingId
       );
@@ -1839,7 +1853,7 @@ export async function processMetaMessage(message, overrides = {}) {
       return { status: "unsupported" };
     }
 
-    const history = await dependencies.loadHistory(
+    const history = recent ?? await dependencies.loadHistory(
       message.channel,
       message.externalUserId,
       message.messageId
@@ -1849,7 +1863,7 @@ export async function processMetaMessage(message, overrides = {}) {
     // also receive it after scope validation. Photos and social links require a request.
     const firstMessage = greetingOnly;
 
-    const welcome = firstMessage ? globalAssistantWelcome(message.text) : "";
+    const welcome = firstMessage ? localized(lang,"welcome",globalAssistantWelcome(message.text)) : "";
 
     let reply;
     const brochureReady = Boolean(brochureConfig(process.env, message.channel)) && brochureInboundEligible(message);
@@ -1869,8 +1883,8 @@ export async function processMetaMessage(message, overrides = {}) {
     if (greetingOnly) {
       reply = welcome;
     } else if (brochureRequested) {
-      reply = (newCommercialSession ? globalAssistantWelcome(message.text) + "\n\n" : "") +
-        "Con gusto. Te compartimos nuestra revista informativa de Casa Huéspedes Pimentel. 🌊";
+      reply = (newCommercialSession ? localized(lang,"welcome",globalAssistantWelcome(message.text)) + "\n\n" : "") +
+        localized(lang,"pdf","Con gusto. Te compartimos nuestra revista informativa de Casa Huéspedes Pimentel. 🌊");
       brochureEligible = true;
     } else {
       // Incluso en el primer mensaje, el filtro de alcance debe ejecutarse
@@ -1891,13 +1905,13 @@ export async function processMetaMessage(message, overrides = {}) {
       });
       brochureEligible = result.mode === "consultation_information";
       if (!mockedPersistence && incomingId && result.mode === "consultation_information") {
-        result.reply = await addInterestInvitation(message,incomingId,result.reply,dependencies.db);
+        result.reply = await addInterestInvitation(guestMessage,incomingId,result.reply,dependencies.db);
       }
       if (result.mode === "human_review_required" && consultationEnabled()) {
         // Model requests for review are not authorization to pause consultation.
         reply = result.reply;
         if (availabilityInterestEnabled() && directInterest(message.text)) reply = !mockedPersistence && incomingId
-          ? await addInterestInvitation(message,incomingId,reply,dependencies.db)
+          ? await addInterestInvitation(guestMessage,incomingId,reply,dependencies.db)
           : (hasOffer(reply) ? reply : reply+"\n\n"+INVITE);
       } else if (result.mode === "human_review_required") {
         // La IA puede solicitar revisión mientras el personal toma el chat
@@ -1914,7 +1928,7 @@ export async function processMetaMessage(message, overrides = {}) {
         reply = result.reply;
       } else {
         reply = newCommercialSession && brochureEligible
-          ? globalAssistantWelcome(message.text) + "\n\n" + result.reply
+          ? localized(lang,"welcome",globalAssistantWelcome(message.text)) + "\n\n" + result.reply
           : firstMessage && !welcomeSentWithProcessing ? welcome + "\n\n" + result.reply : result.reply;
       }
     }
