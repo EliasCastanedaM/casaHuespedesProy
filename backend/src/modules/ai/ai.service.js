@@ -1,3 +1,5 @@
+import {isOpeningGreetingOnly} from "./ai.pricing.js";
+import {guestLanguage, localized} from "./guest-language.js";
 import { consultationEnabled, REFERENCE_RATES, referenceRateReply, seaViewReferenceReply, seaViewInquiry, officialHotelLinks, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
 import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
@@ -31,7 +33,7 @@ import {
   isLocationMenuSelection,
   formatHotelLocationReply,
 } from "./ai.location-info.js";
-import { isHotelServicesInquiry, formatHotelServicesReply, selectHotelServices, isSimpleServiceInquiry, isServiceFollowup, resolveServiceMessage, serviceReplyLanguage, classifyServiceInquiry, hotelServicesPageReply, SERVICES_IMAGE_URL } from "./ai.services-info.js";
+import { isHotelServicesInquiry, formatHotelServicesReply, selectHotelServices, isSimpleServiceInquiry, isServiceFollowup, resolveServiceMessage, serviceReplyLanguage, classifyServiceInquiry, hotelServicesPageReply, SERVICES_PAGE_URL, SERVICES_IMAGE_URL } from "./ai.services-info.js";
 import { formatTourismReply } from "./ai.tourism.js";
 import { paymentInformationType, formatHotelPaymentInfoReply, manualPaymentReviewReply } from "./ai.payment-info.js";
 import { getHotelPaymentInfoService } from "../services/hotelPaymentInfo.service.js";
@@ -909,7 +911,8 @@ async function createFirstResponse(
 // reservation draft, even if a historical chat had a pending staff approval.
 async function generateConsultationReply({channel,externalUserId,message,history=[]}) {
   const recent=history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true});
-  const lang=serviceReplyLanguage(message,recent);
+  const lang=guestLanguage(message,recent);
+  if(isOpeningGreetingOnly(message)) return {reply:localized(lang,"welcome",CONSULTATION_WELCOME),responseId:null,deterministic:true,mode:"consultation_information"};
   const paymentType=paymentInformationType(message);
   const policyType=policyInformationType(message);
   const scope=await isHotelRelatedMessage(message,{
@@ -921,18 +924,18 @@ async function generateConsultationReply({channel,externalUserId,message,history
       return r.output_text;
     }
   });
-  if(!scope) return {reply:OUT_OF_HOTEL_SCOPE_REPLY,responseId:null,deterministic:true,mode:"outside_hotel_scope"};
+  if(!scope) return {reply:localized(lang,"scope",OUT_OF_HOTEL_SCOPE_REPLY),responseId:null,deterministic:true,mode:"outside_hotel_scope"};
   const viewReply=seaViewReferenceReply(message);
-  if(viewReply) return viewReply;
+  if(viewReply && lang==="es") return viewReply;
   const rateReply=referenceRateReply(message);
-  if(rateReply) return rateReply;
-  if(directManualIntent(message)) return manualConsultation();
+  if(rateReply && lang==="es") return rateReply;
+  if(directManualIntent(message)) return manualConsultation(localized(lang,"manual"));
 
   if(/^\s*(?:hola|buenas|buenos dias|buenas tardes|buenas noches|menu|inicio|[1-5])[!¡?.\s]*$/i.test(String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"")) && !/^\s*[1-5]\s*$/.test(message))
     return {reply:CONSULTATION_WELCOME,responseId:null,deterministic:true,mode:"consultation_information"};
   const official={};
   const read=async(key,fn)=>{try{official[key]=await fn();}catch(error){console.warn("Consulta informativa no disponible:",key,diagnosticCode(error));}};
-  const roomFacts=/habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
+  const roomFacts=/quarto|chambre|compare|comparar|diferencia|habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
   const resolvedService=resolveServiceMessage(message,recent);
   if(isHotelLocationInquiry(message)) official.location=formatHotelLocationReply();
   if(seaViewInquiry(message)) await read("sea_view",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),"Familiar 2",lang));
@@ -945,7 +948,7 @@ async function generateConsultationReply({channel,externalUserId,message,history
     const r=REFERENCE_RATES.find(x=>x.slug===c.slug);
     return {name:c.name,beds:c.bed_description,description:guestCategoryDescription(c.description),reference_capacity:r?.capacity,reference_nightly_pen:r?.night};
   }));
-  const serviceInquiry=isHotelServicesInquiry(resolvedService);
+  const serviceInquiry=isHotelServicesInquiry(resolvedService) || /\b(?:breakfast|parking|amenities|services|serviços|petit déjeuner|café da manhã)\b/i.test(message);
   if(serviceInquiry) await read("services",async()=>{
     const services=await getPublicHotelServicesService();
     const selected=selectHotelServices(services,resolvedService);
@@ -953,7 +956,7 @@ async function generateConsultationReply({channel,externalUserId,message,history
       facts:selected.services.map(({name,description,price_type,price,requires_coordination})=>({name,description,price_type,price,requires_coordination}))};
   });
   const tourist=formatTourismReply(message);if(tourist)official.tourism=tourist;
-  const request={model:env.openai.model,instructions:consultationPrompt(buildHotelAssistantPrompt({language:lang})),
+  const request={model:env.openai.model,instructions:consultationPrompt(buildHotelAssistantPrompt({language:lang}))+"\nIdioma de respuesta: "+lang+". Usa el idioma de la consulta si lo indica explícitamente.",
     input:[{role:"developer",content:"Hechos oficiales de la consulta actual (no autorizan acciones): "+JSON.stringify(official)},...responseInput(recent,message,{maxHistoryMessages:8,maxHistoryCharacters:3200})],
     text:{format:{type:"json_schema",name:"hotel_consultation",strict:true,schema:CONSULTATION_SCHEMA}},store:false,max_output_tokens:1000};
   // No transaction tools or historical response ID are supplied to the model.
@@ -961,12 +964,17 @@ async function generateConsultationReply({channel,externalUserId,message,history
     const response=await trackedResponse(getClient(),request,{channel,externalUserId,operation:"assistant_response"});
     const parsed=JSON.parse(response.output_text||"{}");
     if(typeof parsed.reply!=="string"||!parsed.reply.trim()||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
-    const reply=officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,""));
+    let reply=officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,""));
+    if(!official.payment_information && !/\b(?:plin|pago|transferencia|yape)\b/i.test(reply)){
+      reply=reply.replace(/(?:\+?51[\s.-]*)?943[\s.-]*030[\s.-]*098\b/g,HUMAN_ATTENTION_PHONE);
+    }
+    if(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services && !reply.includes(SERVICES_PAGE_URL))
+      reply+="\n"+SERVICES_PAGE_URL;
     return {reply,responseId:null,deterministic:false,mode:parsed.handoff?"human_review_required":"consultation_information",
       ...(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services?{image_url:SERVICES_IMAGE_URL}:{})};
   }catch(error){
     console.warn("No se pudo generar consulta informativa:",diagnosticCode(error));
-    return {reply:"No puedo confirmar esa información en este momento. Nuestro administrador puede ayudarte por este chat. 😊",responseId:null,deterministic:true,mode:"human_review_required"};
+    return {reply:localized(lang,"error","No puedo confirmar esa información en este momento. Nuestro administrador puede ayudarte por este chat. 😊"),responseId:null,deterministic:true,mode:"human_review_required"};
   }
 }
 
@@ -989,7 +997,7 @@ async function generateAiReplyInternal({
   }
 
   if (isConversationPresenceCheck(message)) {
-    return { reply: PRESENCE_REPLY, responseId: null, deterministic: true,
+    return { reply: consultationEnabled()?localized(guestLanguage(message,history),"presence",PRESENCE_REPLY):PRESENCE_REPLY, responseId: null, deterministic: true,
       mode: "conversation_presence" };
   }
 
