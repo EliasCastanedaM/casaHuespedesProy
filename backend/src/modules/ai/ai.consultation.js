@@ -41,7 +41,7 @@ export function referenceRateReply(message) {
   const t=clean(message);
   const price=/\b(?:precios?|tarifas?|cuanto (?:cuesta|sale|vale|cobran)|costos?)\b/.test(t);
   const rooms=/\b(?:habitacion(?:es)?|cuartos?|matrimonial(?:es)?|doble(?:s)?|triple(?:s)?|familiar(?:es)?|hospedaje|alojamiento)\b/.test(t);
-  if(/\d/.test(t.replace(/familiar\s*[12]/g,""))||seaViewInquiry(message)||!price||!rooms||t.length>180||/\b(?:adultos?|nin[oa]s?|hij[oa]s?|menores?|bebes?|personas?|diferencias?|comparar|servicios?|desayuno|comida|almuerzo|piscina|estacionamiento|ubicacion|direccion|pago|mascotas?|perros?|gatos?|disponib\w*|reserv\w*|descuento|rebaja|fechas?|manana|hoy|feriado|semana|noches?|dias|total|vuelos?|restaurantes?|tarea|ensayo|programacion|codigo|check.in|check.out)\b/.test(t))return null;
+  if(/\d/.test(t.replace(/familiar\s*[12]/g,""))||seaViewInquiry(message)||!price||!rooms||t.length>180||/\b(?:adultos?|nin[oa]s?|hij[oa]s?|menores?|bebes?|personas?|diferencias?|comparar|servicios?|desayuno|comida|almuerzo|piscina|estacionamiento|ubicacion|direccion|pago|mascotas?|perros?|gatos?|disponib\w*|reserv\w*|descuento|rebaja|fechas?|manana|hoy|feriado|semana|(?<!por )noches?|dias|total|vuelos?|restaurantes?|tarea|ensayo|programacion|codigo|check.in|check.out)\b/.test(t))return null;
   let selected=REFERENCE_RATES.filter(r=>{
     if(r.slug.startsWith("matrimonial"))return /\bmatrimonial(?:es)?\b/.test(t)&&(!/\b(?:estandar|ejecutiva)\b/.test(t)||t.includes(clean(r.name.split(" ").at(-1))));
     if(r.slug.startsWith("familiar"))return /\bfamiliar(?:es)?\b/.test(t)&&(!/\bfamiliar\s*[12]\b/.test(t)||t.includes(clean(r.name)));
