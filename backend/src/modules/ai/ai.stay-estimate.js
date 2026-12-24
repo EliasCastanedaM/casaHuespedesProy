@@ -19,7 +19,7 @@ const nightsText = (n,w) => n+" "+w[n===1?1:2];
 
 // The model extracts the stay only. Rates, date boundaries and totals come
 // exclusively from the published catalog. Alternatives are never added together.
-export function stayEstimate(stay, lang="es") {
+export function stayEstimate(stay, lang="es",rates=REFERENCE_RATES) {
   if (!stay?.options?.length) return null;
   const w=words[lang] || words.es;
   const {arrival, departure, nights} = stay;
@@ -28,8 +28,8 @@ export function stayEstimate(stay, lang="es") {
   const count=dated ? (Date.parse(departure)-Date.parse(arrival))/86400000 : nights;
   if (!Number.isInteger(count) || count<1 || count>60) return w[6];
   const lines=[];
-  for(const {slug, rooms} of stay.options.slice(0,REFERENCE_RATES.length)) {
-    const category=REFERENCE_RATES.find(r=>r.slug===slug);
+  for(const {slug, rooms} of stay.options.slice(0,rates.length)) {
+    const category=rates.find(r=>r.slug===slug);
     if(!category || !Number.isInteger(rooms) || rooms<1 || rooms>99) return null;
     const base=category.night, seasonal=WEB_SEASON.rates[slug];
     const name=category.name+(rooms>1?" · "+rooms+" "+w[9]:"");
@@ -51,7 +51,7 @@ export function stayEstimate(stay, lang="es") {
 
 // Resolve a bare amount against the immediately preceding, unambiguous quote.
 // Ignore amounts from guests as pricing inputs, including incorrect guesses.
-export function amountFollowUp(message,history,lang="es"){
+export function amountFollowUp(message,history,lang="es",rates=REFERENCE_RATES){
   const t=String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/,00(?=\D|$)/g,".00").replace(/[¿?¡!,]/g," ").replace(/\s+/g," ").trim();
   const match=t.match(/^(?:(?:o\s*sea|entonces|en total|seria[n]?|son|sale|so|that is|entao|donc|seriam|total|de)\s+)*(?:s\/\.?\s*)?(\d{2,6})(?:\.00)?(?:\s+soles)?(?:\s+en total)?\s*\.?$/);
   const last=history?.at(-1);
@@ -64,7 +64,7 @@ export function amountFollowUp(message,history,lang="es"){
   const range=t.match(/^(?:mejor |seria |en realidad |cambio )?del? (\d{1,2}\/\d{1,2}\/\d{4}) al? (\d{1,2}\/\d{1,2}\/\d{4})\.?$/);
   const repeat=/^(?:y )?(?:cuanto (?:me )?(?:saldria|seria|sale|es|cuesta)|cuanto|total|el total)(?: en total)?$/.test(t);
   if(!match && !duration && !range && !repeat)return null;
-  const categories=REFERENCE_RATES.filter(r=>reply.includes(r.name));
+  const categories=rates.filter(r=>reply.includes(r.name));
   if(categories.length!==1)return null;
   const category=categories[0];
   const dates=reply.match(/(\d{2}\/\d{2}\/\d{4}) – (\d{2}\/\d{2}\/\d{4})/);
@@ -73,18 +73,18 @@ export function amountFollowUp(message,history,lang="es"){
     const [start,end]=dates.slice(1).map(v=>v.split("/").reverse().join("-"));
     if(!validDay(start)||!validDay(end))return null;
     const rooms=Number(reply.match(/ · (\d+) (?:habitaciones|rooms|quartos|chambres)/)?.[1]||1);
-    const exact=stayEstimate({arrival:start,departure:end,options:[{slug:category.slug,rooms}]},lang);
+    const exact=stayEstimate({arrival:start,departure:end,options:[{slug:category.slug,rooms}]},lang,rates);
     if(!exact || !reply.startsWith(exact))return null;
     const options=[{slug:category.slug,rooms}];
     if(range){
       const [arrival,departure]=range.slice(1).map(v=>v.split("/").reverse().map(n=>n.padStart(2,"0")).join("-"));
-      return stayEstimate({arrival,departure,options},lang);
+      return stayEstimate({arrival,departure,options},lang,rates);
     }
     if(duration){
       const n=Number(duration[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(duration[1]);
       if(n<1 || n>60)return null;
       const departure=new Date(Date.parse(start)+n*86400000).toISOString().slice(0,10);
-      return stayEstimate({arrival:start,departure,options},lang);
+      return stayEstimate({arrival:start,departure,options},lang,rates);
     }
     total=Number(exact.split("\n")[2]?.split(" = S/ ")[1]);
     return match && Number(match[1])===total?prefix+exact:exact;

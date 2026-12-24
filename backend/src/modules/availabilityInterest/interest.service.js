@@ -10,7 +10,7 @@ const SOFT_OFFER="Si desea que administración revise la disponibilidad y la tar
 const purePriceOrInfo=v=>/\b(?:precio|precios|tarifa|tarifas|cu[aá]nto|costo|consulta|pregunt\w*|informaci[oó]n)\b/i.test(String(v??""));
 const SUMMARY="Resumen de su solicitud:";
 const greeting=v=>/^(?:hola(?:[,!\s]+(?:buenas(?: tardes| noches)?|buenos d[ií]as))?|buenas(?: tardes| noches)?|buenos d[ií]as|hello|hi)[!?.\s]*$/i.test(String(v??"").trim());
-const hasQuestion=v=>/[¿?]|\b(?:consulta|pregunt\w*|quisiera saber|deseo saber|quiero saber|lo q deseo|lo que deseo|informacion|información)\b|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b|\b(?:cu[aá]nto|precio|tarifa|costo|incluye)\b/i.test(String(v??"").trim());
+const hasQuestion=v=>/[¿?]|\b(?:consulta|pregunt\w*|quisiera saber|deseo saber|quiero saber|lo q deseo|lo que deseo|informacion|información)\b|^(?:cu[aá]nto|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|incluye|tienen|hay)\b|\b(?:cu[aá]nto|precios?|tarifas?|costos?|incluye|total|saldr[ií]a|recomiend\w*|cotiza\w*|presupuesto|ser[ií]an?\s+(?:s\/\s*)?\d+)\b/i.test(String(v??"").trim());
 async function recentFacts(message,incomingId,db,includeCurrent=true){
  const rows=(await db.query("SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND author='client' AND id<$3 AND id>COALESCE((SELECT max(consent_message_id) FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND notify_status=\'sent\'),0) AND created_at>=now()-interval '24 hours' ORDER BY id DESC LIMIT 40",[message.channel,message.externalUserId,incomingId])).rows.reverse();
  let recent=[];
@@ -115,10 +115,10 @@ export async function addInterestInvitation(message,incomingId,reply,db=pool){
  const key=[message.channel,message.externalUserId];
  const exists=(await db.query("SELECT 1 FROM public.availability_interests WHERE channel=$1 AND external_user_id=$2 AND "+openSQL+" LIMIT 1",key)).rows.length;
  if(exists)return reply;
- const offered=offerForAnswer(message.text,reply);
+
  if(decline(message.text)||greeting(message.text))return reply;
  if(directInterest(message.text)&&!purePriceOrInfo(message.text))return prepareInterestOffer(message,incomingId,reply,db);
- if(hasOffer(offered)&&!await activePreparation(message,incomingId,db,{includeSoft:true}))return reply+"\n\n"+localized(message.lang,"soft",SOFT_OFFER);
+ // Only guests explicitly requesting availability or a booking enter preparation.
  return reply;
 }
 const escape=v=>String(v??"Pendiente").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
