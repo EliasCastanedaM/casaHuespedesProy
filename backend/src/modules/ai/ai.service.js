@@ -913,6 +913,7 @@ async function createFirstResponse(
 // reservation draft, even if a historical chat had a pending staff approval.
 export async function generateConsultationReply({channel,externalUserId,message,history=[]}, {
   loadCatalog=getReservationRoomCategoriesService, loadPolicies=getHotelGuestPolicyRulesService,
+  loadServices=getPublicHotelServicesService,
   respond=(request,meta)=>trackedResponse(getClient(),request,meta)
 }={}) {
   const recent=history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true});
@@ -964,7 +965,7 @@ export async function generateConsultationReply({channel,externalUserId,message,
   }));
   const serviceInquiry=isHotelServicesInquiry(resolvedService) || /\b(?:breakfast|parking|amenities|services|serviços|petit déjeuner|café da manhã)\b/i.test(message);
   if(serviceInquiry) await read("services",async()=>{
-    const services=await getPublicHotelServicesService();
+    const services=await loadServices();
     const selected=selectHotelServices(services,resolvedService);
     return {answer:formatHotelServicesReply(services,resolvedService,{language:lang}),
       facts:selected.services.map(({name,description,price_type,price,requires_coordination})=>({name,description,price_type,price,requires_coordination}))};

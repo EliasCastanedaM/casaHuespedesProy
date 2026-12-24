@@ -21,6 +21,7 @@ export function planParty(stay, catalog, rules={}) {
   if (ages.some(a=>!Number.isInteger(a)||a<0||a>17)) return {ask:"ages"};
   if (people>32 || length>366 || roomCount>adults || (roomCount!=null && (!Number.isInteger(roomCount)||roomCount<1))) return {ask:"split"};
   const days=dated?Array.from({length},(_,i)=>iso(Date.parse(arrival)+i*day)):[];
+  if(!catalog.length)return {ask:"policy"};
   const verified=key=>rules[key]?.review_status==="verified"?rules[key].config:null;
   const child=verified("ninos_5_8"),free=verified("ninos_0_4"),older=verified("ninos_9_mas");
   const pets=stay.pets??0, pet=verified("mascotas");
@@ -91,7 +92,18 @@ export function planParty(stay, catalog, rules={}) {
   plans.sort(rank);
   if(!plans.length)return {ask:"split"};
   const best=plans[0];
-  const alternative=plans.slice(1).filter(p=>!wanted.size||best.penalty||!p.penalty).sort((a,b)=>a.penalty-b.penalty||a.cents-b.cents||rank(a,b))[0];
+  const remaining=plans.slice(1).filter(p=>!wanted.size||best.penalty||!p.penalty);
+  // Show a different bed layout for two guests when possible.
+  let alternative=(!wanted.size && people===2 && !separateBeds &&
+      remaining.find(p=>p.key==="doble")) ||
+      remaining.sort((a,b)=>a.penalty-b.penalty||a.cents-b.cents||rank(a,b))[0];
+  // A conditional comparison is not permission to use a shared bed.
+  if(!separateBeds && stay.shareYoung==null && ages.some(age=>age<=4)){
+    const shared=planParty({...stay,shareYoung:true},catalog,rules).plans?.[0];
+    if(shared && shared.cents<best.cents && shared.rooms.some(r=>r.shared)){
+      alternative={...shared,conditional:true};
+    }
+  }
   return {plans:[best,alternative].filter(Boolean),people,length,dated,arrival,departure,
     children:ages.length,fees,petCost,web:days.some(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end),unmatched:best.penalty>0};
 }
@@ -115,7 +127,7 @@ export function describeParty(plan,lang="es"){
   if(plan.ask)return w[["party","ages","dates","split","special"].indexOf(plan.ask)];
   const dates=plan.dated?" · "+[plan.arrival,plan.departure].map(d=>d.split("-").reverse().join("/")).join(" – "):"";
   const heading=w[plan.unmatched?13:5]+" · "+w[6]+": "+plan.people+dates;
-  const lines=plan.plans.map(({rooms,cents},i)=>{
+  const lines=plan.plans.map(({rooms,cents,conditional},i)=>{
     const parts=rooms.map(r=>{
       const counts=new Map();
       for(const n of r.nightly)counts.set(n,(counts.get(n)||0)+(plan.dated?1:(plan.length||1)));
@@ -123,7 +135,14 @@ export function describeParty(plan,lang="es"){
       return r.name+" ("+labels[4]+": "+r.adults+(r.ages.length?", "+labels[5]+": "+r.ages.join(", "):"")+(r.parentsShare?" · "+parents: "")+(r.shared?" · "+labels[2]+" × "+r.shared:"")+", "+w[7]+": "+r.beds+") · "+breakdown;
     });
     for(const [idx,fee] of [plan.fees,plan.petCost].entries())if(fee)parts.push(labels[idx]+" · "+(plan.length||1)+" × S/ "+fee);
-    return (i+1)+". "+parts.join("\n+ ")+"\n"+w[plan.web?10:11]+" S/ "+cents/100+(plan.length?"":" "+w[8]);
+    const condition=conditional?({
+      es:"Solo si aceptan compartir cama con los menores de 5 años",
+      en:"Only if you agree to share a bed with children under 5",
+      pt:"Somente se aceitarem compartilhar a cama com menores de 5 anos",
+      fr:"Uniquement si vous acceptez de partager un lit avec les moins de 5 ans"
+    })[lang]+"\n":"";
+    const option=lang==="es" && plan.plans.length>1 ? (i===0?"Opción recomendada":"Alternativa")+"\n" : "";
+    return (i+1)+". "+option+condition+parts.join("\n+ ")+"\n"+w[plan.web?10:11]+" S/ "+cents/100+(plan.length?"":" "+w[8]);
   });
   return [heading,...lines,plan.dated?w[14]:w[2]].filter(Boolean).join("\n\n");
 }

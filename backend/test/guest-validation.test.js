@@ -187,12 +187,13 @@ for(const [preference,facts] of variants){
  test("diálogo "+(index+1)+" "+arrival+" "+preference,async()=>{
    const history=[{author:"client",content:"Hola"},{author:"assistant",content:"¡Hola! ¿En qué puedo ayudarte?"}];
    const expected={adults,ages,requested:[],options:[],roomCount:null,separateBeds:false,
-     shareYoung:false,parentsShare:false,pets:0,arrival:null,departure:null,nights:null};
+     shareYoung:null,parentsShare:false,pets:0,arrival:null,departure:null,nights:null};
    const turn=async (message,changes)=>{
      Object.assign(expected,changes);
      let extracted=false;
      const answer=await generateConsultationReply({channel:"whatsapp",externalUserId:"private-case",message,history},{
        loadCatalog:async()=>fixture,loadPolicies:async()=>rules,
+       loadServices:async()=>[{slug:'mascotas',name:'Mascotas',requires_coordination:true,description:'Con autorización previa.'}],
        respond:async(request,meta)=>{
          assert.equal(request.tools,undefined);
          if(meta.operation==="scope_classifier")return {output_text:"HOTEL"};
@@ -213,6 +214,11 @@ for(const [preference,facts] of variants){
    assert.match(first,/Qué día llegas/);
    const answer=await turn("Del "+arrival+" al "+departure+". "+preference+". ¿Cuánto sale?",{arrival,departure,...facts});
    const planResult=plan(expected);
+   if(index===1 && !facts.separateBeds && !facts.roomCount && !facts.requested){
+     assert.match(answer,/Solo si aceptan compartir/);
+     assert.ok(answer.includes("S/ "+(base*120+web*160+(facts.pets||0)*20*(base+web))));
+     assert.equal(plan({...expected,shareYoung:false}).plans.some(p=>p.conditional),false);
+   }
    for(const result of planResult.plans){
      let soles=(ages.filter(v=>v>=5&&v<=8).length+expected.pets)*20*(base+web);
      for(const r of result.rooms){
