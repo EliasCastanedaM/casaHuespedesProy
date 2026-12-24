@@ -61,7 +61,7 @@ for (const channel of ["whatsapp", "instagram", "facebook"]) {
     assert.equal((await f.turn("Quiero hablar con una persona")).status, "handoff_requested");
     assert.equal(f.sent[0], HUMAN_ASSISTANCE_REPLY);
     assert.match(f.sent[0], /en unos minutos.*asesor/i);
-    assert.match(f.sent[0], /\\+51 901 551 287/);
+    assert.ok(f.sent[0].includes("+51 901 551 287"));
     assert.equal(f.handoff(), true);
     assert.deepEqual(f.generated, []);
     const sentBefore = f.sent.length;
