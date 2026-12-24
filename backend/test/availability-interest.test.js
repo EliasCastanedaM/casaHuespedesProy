@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing,INVITE} from "../src/modules/availabilityInterest/interest.logic.js";
+import {enabled,consent,decline,directInterest,hasOffer,offerForAnswer,invitation,extractFacts,missing,INVITE,isStayFactFragment} from "../src/modules/availabilityInterest/interest.logic.js";
 import {interestTurn,prepareInterestOffer,activePreparation,addInterestInvitation,buildInterestEmail,buildWhatsAppDraft,processInterestEmails} from "../src/modules/availabilityInterest/interest.service.js";
 const on={CHP_CONSULTATION_ONLY:"true",CHP_AVAILABILITY_INTEREST:"true"};
 test("both flags required",()=>{assert.equal(enabled(on),true);assert.equal(enabled({}),false);assert.equal(enabled({CHP_AVAILABILITY_INTEREST:"true"}),false);});
@@ -90,7 +90,7 @@ test("availability preparation survives breakfast question and restores summary"
   const db={query:async(sql)=>{if(sql.includes("SELECT id,author")&&sql.includes("LIMIT 40"))return {rows:messages.slice()};if(sql.startsWith("SELECT content"))return {rows:data.slice().reverse()};return {rows:[]};}};
   const msg={channel:"whatsapp",externalUserId:"test",messageType:"text",text:"¿El desayuno está incluido?"};
   const answer=await addInterestInvitation(msg,42,"Sí, el desayuno está incluido. 😊",db);
-  assert.match(answer,/desayuno está incluido/);assert.match(answer,/qué habitación prefiere/);assert.equal(hasOffer(answer),false);
+  assert.match(answer,/desayuno está incluido/);assert.doesNotMatch(answer,/qué habitación prefiere/);assert.equal(hasOffer(answer),false);
   const selection=await interestTurn({...msg,text:"Prefiero la Matrimonial Ejecutiva."},44,db);
   assert.match(selection.reply,/Resumen de su solicitud/);assert.match(selection.reply,/Matrimonial Ejecutiva/);assert.match(selection.reply,/28 al 30 de diciembre/);assert.match(selection.reply,/dos personas/);assert.equal(hasOffer(selection.reply),true);
   messages.unshift({author:"client",content:"No, gracias.",created_at:now});
@@ -115,4 +115,35 @@ test("interest email shows exactly one response action appropriate to the source
  const fallback=buildInterestEmail({...row,external_user_id:"PE.123456789"}).html;
  assert.match(fallback,/Abrir conversación en el panel administrativo/);
  assert.doesNotMatch(fallback,/wa\.me\//);
+});
+
+test("couple and approximate dates are retained without inventing arrival or asking occupancy again",()=>{
+ const facts=extractFacts(["Una consulta,yo había preguntado acerca de un departamento con vista al mar","Iré con mi pareja","Y es la próxima semana"]);
+ assert.equal(facts.guests_text,"Una pareja (2 personas)");
+ assert.equal(facts.dates_text,"Y es la próxima semana");
+ assert.equal(facts.preferences_text,"vista al mar");
+ assert.ok(missing(facts).includes("sus fechas de ingreso y salida"));
+ assert.ok(!missing(facts).some(x=>x.includes("adultos")));
+ assert.equal(extractFacts(["Voy con mi pareja y mi hijo"]).guests_text,undefined);
+ for(const phrase of ["Iré con mi pareja","Y es la próxima semana"])assert.equal(isStayFactFragment(phrase),true);
+ for(const phrase of ["Sí, quiero","Quiero más información","¿Cuánto cuesta?","Quiero reservar","No, gracias"])assert.equal(isStayFactFragment(phrase),false);
+});
+test("informational questions do not repeat forms or register a lead; availability still starts preparation",async()=>{
+ const saved={};for(const [k,v] of Object.entries(on)){saved[k]=process.env[k];process.env[k]=v;}
+ try{
+  const calls=[];
+  const recent=[{content:"Iré con mi pareja"},{content:"Y es la próxima semana"}];
+  const db={query:async(sql)=>{calls.push(sql);if(sql.startsWith("SELECT content"))return {rows:recent.slice().reverse()};return {rows:[]};}};
+  const base={channel:"whatsapp",externalUserId:"test",messageType:"text"};
+  const price={...base,text:"Lo q deseo es la tarifa de habitación con vista al mar"};
+  assert.equal(await interestTurn(price,42,db),null);
+  const answer=await addInterestInvitation(price,42,"Familiar 2: S/ 280 en la web; tarifa por confirmar.",db);
+  assert.doesNotMatch(answer,/Para preparar su solicitud/);
+  assert.match(answer,/Quiero consultar disponibilidad/);
+  const prep=await interestTurn({...base,text:"Quiero consultar disponibilidad"},43,db);
+  assert.match(prep.reply,/fechas de ingreso y salida/);
+  assert.doesNotMatch(prep.reply,/cuántos adultos/);
+  assert.equal(hasOffer(prep.reply),false);
+  assert.equal(calls.some(x=>x.startsWith("INSERT")),false);
+ }finally{for(const k of Object.keys(saved)){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
 });
