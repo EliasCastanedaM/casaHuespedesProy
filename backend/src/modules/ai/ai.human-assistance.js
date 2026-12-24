@@ -16,6 +16,7 @@ function normalize(value) {
 
 export function isHumanAssistanceRequest(message) {
   const text = normalize(message);
+  if (/^(?:(?:quiero|prefiero|deseo) )?(?:seguir |continuar |hablar )?(?:con )?(?:el |un )?(?:asesor|asistente) virtual(?: por favor)?$/.test(text)) return false;
   if (/\b(?:no (?:quiero|necesito|deseo|busco|prefiero|me interesa)|sin|nao (?:quero|preciso)|(?:don't|do not) (?:want|need)|ne veux pas)\b.{0,36}\b(?:atencion humana|atencion personal(?:izada)?|human[oa]?|asesor|agente|recepcion(?:ista)?|persona|pessoa|personne|agent|personal|alguien|pepe)\b/.test(text)
       && !/\bno (?:quiero|necesito) (?:la |una )?(?:ia|bot|asistente virtual)\b/.test(text)) return false;
   if (/^no (?:quiero|necesito|deseo|busco)\s+(?:(?:hablar con|contactar a)\s+)?(?:(?:un|una|el|la|al)\s+)?(?:humano|asesor|persona|recepcionista)\b/.test(text)) return false;
@@ -58,4 +59,42 @@ export function isConversationPresenceCheck(message) {
   const text = normalize(message).replace(/^(?:hola|buenas|disculpa|disculpe)\s+/, "")
     .replace(/\s+por favor$/, "");
   return /^(?:hey|esta|estas|estan|hay alguien(?: (?:ahi|por ahi|para atender(?:me)?|que (?:me )?pueda atender(?:me)?))?|alguien (?:ahi|me (?:atiende|responde|contesta)|puede atenderme)|(?:estas|estan|sigues|siguen) ahi|(?:me )?(?:atienden|escuchan|leen)|me (?:puedes|pueden) (?:atender|responder)|anyone (?:there|here)|is (?:anyone|someone) (?:there|here)|are you (?:there|still there))$/.test(text);
+}
+
+
+// Booking/availability is a choice, not consent to contact a human.
+// The exact offer is persisted as an assistant turn by the Meta outbox.
+const reservationChoices = {
+  es: "¡Con gusto! 😊 Para consultar disponibilidad y realizar tu reserva, puedo ponerte en contacto con un asesor personal de Casa Huéspedes Pimentel.\n\nSi todavía estás planificando tu estadía, puedo ayudarte por aquí con precios, fotos, habitaciones, recomendaciones y servicios.\n\n¿Cómo prefieres continuar?\n1. Seguir con el asistente virtual.\n2. Hablar con un asesor personal.",
+  en: "Of course! 😊 To check availability and make a reservation, I can put you in touch with a personal advisor from Casa Huéspedes Pimentel.\n\nIf you are still planning your stay, I can help here with prices, photos, rooms, recommendations and services.\n\nHow would you prefer to continue?\n1. Continue with the virtual assistant.\n2. Speak with a personal advisor.",
+  pt: "Com prazer! 😊 Para consultar disponibilidade e fazer sua reserva, posso colocá-lo em contato com um atendente da Casa Huéspedes Pimentel.\n\nSe ainda está planejando sua estadia, posso ajudar por aqui com preços, fotos, quartos, recomendações e serviços.\n\nComo prefere continuar?\n1. Continuar com o assistente virtual.\n2. Falar com um atendente.",
+  fr: "Avec plaisir ! 😊 Pour vérifier la disponibilité et réserver, je peux vous mettre en contact avec un conseiller de Casa Huéspedes Pimentel.\n\nSi vous préparez encore votre séjour, je peux vous aider ici avec les tarifs, les photos, les chambres, les recommandations et les services.\n\nComment souhaitez-vous continuer ?\n1. Continuer avec l’assistant virtuel.\n2. Parler à un conseiller."
+};
+export const reservationChoiceOffer = (lang="es") => reservationChoices[lang] || reservationChoices.es;
+export const reservationContinueReply = (lang="es") => ({
+  es:"¡Perfecto! 😊 Sigamos por aquí. Puedo ayudarte a elegir la habitación que mejor se adapte a tu estadía, calcular el precio estimado o compartirte fotos e información. ¿Qué te gustaría saber?",
+  en:"Perfect! 😊 I can help you choose a room, estimate your stay or share photos and information. What would you like to know?",
+  pt:"Perfeito! 😊 Posso ajudar a escolher um quarto, calcular o valor estimado ou compartilhar fotos e informações. O que gostaria de saber?",
+  fr:"Parfait ! 😊 Je peux vous aider à choisir une chambre, estimer le prix du séjour ou partager des photos et des informations. Que souhaitez-vous savoir ?"
+})[lang] || SPECIFIC_INQUIRY_REPLY;
+
+export function isReservationContactRequest(message) {
+  const t=normalize(message);
+  if (!t || t.length>320 || /\b(?:no (?:quiero|deseo|necesito)|sin reservar|solo (?:consulto|quiero informacion)|dont want|do not want|nao quero|ne veux pas|vuelos?|pasajes?|restaurantes?|mesas?|taxis?|citas?|entradas?|tesis|tareas?|programacion)\b/.test(t)) return false;
+  // Answer ordinary or compound price/service questions through the advisor.
+  if (/\b(?:precio[s]?|tarifa[s]?|cuanto|costo[s]?|fotos?|desayuno|mascotas?|servicios?|prices?|rates?|how much|combien|tarifs?|quanto|precos?)\b/.test(t)) return false;
+  return /^(?:hola )?(?:quiero|quisiera|deseo|necesito|puedo|podemos|me gustaria|vamos a)\s+(?:reservar|hacer (?:una |la )?reserva|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen) (?:disponibilidad|habitaciones?|cuartos?))\b/.test(t)
+    || /^(?:como (?:puedo |podemos |hago para )?(?:reservar|hacer una reserva)|(?:tienen|hay|tendran|quisiera saber si (?:tienen|hay)) (?:disponibilidad|(?:alguna |una |la )?(?:habitaciones?|cuartos?|doble|triple|matrimonial|familiar)\b.*\b(?:disponib\w*|hoy|manana|para|fecha|noche))|consultar disponibilidad|disponibilidad|reservar|hacer una reserva)\b/.test(t)
+    || /^(?:i (?:want|would like|need) to (?:book|reserve|check availability)|can i book|how (?:can|do) i book|do you have (?:a |any )?rooms? available|is (?:a |the )?room available)\b/.test(t)
+    || /^(?:quero (?:reservar|consultar disponibilidade)|gostaria de reservar|tem disponibilidade|je (?:souhaite|voudrais|veux) (?:reserver|verifier la disponibilite)|avez vous (?:des chambres disponibles|de la disponibilite))\b/.test(t);
+}
+
+export function reservationChoiceAction(message, history=[], lang="es") {
+  const last=history.at(-1);
+  if ((last?.author??last?.role)!=="assistant" || !Object.values(reservationChoices).includes(last.content)) return null;
+  const t=normalize(message);
+  if (/^(?:1|opcion 1|option 1|opcao 1|(?:seguir|continuar) (?:hablando )?(?:con (?:el |la )?(?:asistente virtual|asesor virtual|ia|bot)|contigo|aqui)|(?:el |la )?(?:asistente virtual|asesor virtual|ia|bot)|quiero (?:seguir|continuar) (?:contigo|con (?:el |la )?(?:asistente virtual|ia|bot))|continue with the virtual assistant|continuar com o assistente virtual|continuer avec l’assistant virtuel)(?: por favor)?$/.test(t) || isContinueWithAiConfirmation(message)) return "ai";
+  if (/^(?:2|opcion 2|option 2|opcao 2|(?:el |un )?asesor(?:a)? personal|personal advisor|atendente|conseiller|hablar con un asesor personal|speak with a personal advisor|falar com um atendente|parler a un conseiller)(?: por favor)?$/.test(t) || isHumanAssistanceRequest(message)) return "human";
+  if (isHumanContactConfirmation(message) || /^(?:si quiero|yes i do|sim quero|oui je veux)$/.test(t)) return "clarify";
+  return null;
 }
