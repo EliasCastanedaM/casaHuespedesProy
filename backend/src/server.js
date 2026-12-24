@@ -1,4 +1,4 @@
-import { processInterestEmails } from "./modules/availabilityInterest/interest.service.js";
+import { processInterestEmails, processHumanAssistanceEmails } from "./modules/availabilityInterest/interest.service.js";
 // Importamos la aplicación principal de Express
 import app from "./app.js";
 
@@ -23,7 +23,15 @@ let interestEmailRunning=false;
 async function recoverInterestEmails(){
   if(interestEmailRunning)return;
   interestEmailRunning=true;
-  try{await processInterestEmails();}catch(error){console.error("Error en solicitudes de disponibilidad:",error?.code||error?.name||"unknown");}
+  try {
+    const outcomes = await Promise.allSettled([processInterestEmails(), processHumanAssistanceEmails()]);
+    outcomes.forEach((outcome, index) => {
+      if (outcome.status === "rejected") {
+        console.error("Error en correo de", index ? "atención humana" : "disponibilidad",
+          outcome.reason?.code || outcome.reason?.name || "unknown");
+      }
+    });
+  }
   finally{interestEmailRunning=false;}
 }
 let bookingAlertRecoveryRunning = false;
