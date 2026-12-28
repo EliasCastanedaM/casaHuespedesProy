@@ -308,8 +308,21 @@ export function verifyMetaSignature(signatureHeader, rawBody) {
   );
 }
 
+// Screen both direct requests and replies to the reservation menu before
+// queuing an advisor notification. Keep the original text for the actual answer.
+function advisorIntentText(message) {
+  const text = String(message ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .toLowerCase().replace(/\s+/g," ").trim();
+  if (/\bno (?:me (?:contacten?|contactes|llamen?|llames|escriban?|escribas)|quiero que me (?:contacten|llamen|escriban))\b/.test(text)) return "";
+  // Keep an independent request for a person, but don't match "hablar"
+  // against a guest count later in a request addressed to the virtual agent.
+  return text.replace(/\b(?:hablar|comunicarme) con (?:el |la |un |una )?(?:asesora?|asistente|agente) virtual\b/g,"asistente virtual")
+    .replace(/\b(?:asesora?|agente) virtual\b/g,"asistente virtual")
+    .replace(/\bno (quiero|necesito) (?:el |la |un |una )?asistente virtual\b/g,"no $1 ia");
+}
+
 export function isHumanHandoffRequest(text) {
-  return isHumanAssistanceRequest(text);
+  return isHumanAssistanceRequest(advisorIntentText(text));
 }
 
 export async function getHumanAssistanceContext(channel, externalUserId, db = pool) {
@@ -1840,8 +1853,9 @@ export async function processMetaMessage(message, overrides = {}) {
     let policies;
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
-      const choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
-      const direct = choice === "human" || (choice === null && isHumanHandoffRequest(message.text));
+      const intent = advisorIntentText(message.text);
+      const choice = reservationChoiceAction(intent,choiceHistory || [],lang);
+      const direct = choice === "human" || (choice === null && isHumanAssistanceRequest(intent));
       if (direct) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
       if (consultationEnabled() && !choice && !isOpeningGreetingOnly(message.text)) {
         const readPolicies = overrides.loadPolicies ?? (mockedPersistence ? async()=>({}) : getHotelGuestPolicyRulesService);

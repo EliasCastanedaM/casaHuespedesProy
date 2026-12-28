@@ -1,3 +1,4 @@
+import {withAssistantEmoji} from "./ai.presentation.js";
 import {approvedLimits, exceedsLimit} from "./ai.special-stay.js";
 import {categoryBedPlan,guestComposition} from "../rooms/guestComposition.js";
 import { REFERENCE_RATES, activeUnits } from "./ai.consultation.js";
@@ -155,7 +156,9 @@ export function describeParty(plan,lang="es"){
 
 // Recreate a single adult-only estimate from trusted catalog data. Any change
 // in price or ambiguity falls back to full interpretation of the conversation.
-export function partyFollowUp(message, history, catalog, lang="es"){
+// Reconstruct only a single, unambiguous adult quote from our own last
+// turn. Never trust an amount or an edited copy supplied by a guest.
+export function partyRevision(message, history, catalog, lang="es"){
   if(lang!=="es")return null;
   const last=history.at(-1);
   if((last?.author??last?.role)!=="assistant")return null;
@@ -168,15 +171,22 @@ export function partyFollowUp(message, history, catalog, lang="es"){
   const [arrival,departure]=match.slice(2,4).map(v=>v.split("/").reverse().join("-"));
   const facts={adults:Number(match[1]),ages:[],arrival,departure,requested:[ref.slug],roomCount:1};
   const plan=planParty(facts,catalog);
-  if(plan.plans?.length!==1||describeParty(plan)!==previous)return null;
+  if(plan.plans?.length!==1)return null;
+  const exact=describeParty(plan);
+  if(previous!==exact && previous!==withAssistantEmoji(exact))return null;
   const text=message.normalize("NFD").replace(/[\u0300-\u036f¿?¡!]/g,"").toLowerCase().trim();
   const amount=text.match(/^(?:(?:o\s*sea|entonces|en total|serian?|sale|son|total)\s+)*(?:s\/\s*)?(\d{2,6})(?:[.,]00)?(?: soles)?(?: en total)?[.]?$/);
-  if(amount)return (Number(amount[1])*100===plan.plans[0].cents?prefix:"")+previous;
+  if(amount)return {stay:facts,prefix:Number(amount[1])*100===plan.plans[0].cents?prefix:""};
   const change=text.match(/^(?:y |mejor |si fueran |por |para )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?( mas)?$/);
   if(!change)return null;
   const n=Number(change[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(change[1]);
   if(n<1)return null;
-  return describeParty(planParty({...facts,departure:iso(Date.parse(change[2]?departure:arrival)+n*day)},catalog));
+  return {stay:{...facts,departure:iso(Date.parse(change[2]?departure:arrival)+n*day)},prefix:""};
+}
+
+export function partyFollowUp(message, history, catalog, lang="es"){
+  const revision=partyRevision(message,history,catalog,lang);
+  return revision ? revision.prefix+describeParty(planParty(revision.stay,catalog),lang) : null;
 }
 
 // Narrow, self-contained Spanish price questions can be solved even during

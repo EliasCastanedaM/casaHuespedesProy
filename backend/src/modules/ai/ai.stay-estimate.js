@@ -1,4 +1,5 @@
 import { WEB_SEASON, webStayQuote } from "../rooms/webSeasonPricing.js";
+import { pastArrivalQuestion } from "./ai.special-stay.js";
 import { activeUnits } from "./ai.consultation.js";
 
 const words = {
@@ -56,7 +57,7 @@ export function stayEstimate(stay, lang="es",rates=[]) {
 
 // Resolve a bare amount against the immediately preceding, unambiguous quote.
 // Ignore amounts from guests as pricing inputs, including incorrect guesses.
-export function amountFollowUp(message,history,lang="es",rates=[]){
+export function amountFollowUp(message,history,lang="es",rates=[],today){
   const t=String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/,00(?=\D|$)/g,".00").replace(/[¿?¡!,]/g," ").replace(/\s+/g," ").trim();
   const match=t.match(/^(?:(?:o\s*sea|entonces|en total|seria[n]?|son|sale|so|that is|entao|donc|seriam|total|de)\s+)*(?:s\/\.?\s*)?(\d{2,6})(?:\.00)?(?:\s+soles)?(?:\s+en total)?\s*\.?$/);
   const last=history?.at(-1);
@@ -65,7 +66,7 @@ export function amountFollowUp(message,history,lang="es",rates=[]){
   const prefix=w[7]+" 😊\n";
   const raw=last.content || "";
   const reply=raw.startsWith(prefix)?raw.slice(prefix.length):raw;
-  const duration=t.match(/^(?:y |mejor |serian |en realidad |son |por |para |si fueran |si son |si fuera |si es |solo )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?\.?$/);
+  const duration=t.match(/^(?:y |mejor |serian |en realidad |son |por |para |si fueran |si son |si fuera |si es |solo )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?( mas)?\.?$/);
   const range=t.match(/^(?:mejor |seria |en realidad |cambio )?del? (\d{1,2}\/\d{1,2}\/\d{4}) al? (\d{1,2}\/\d{1,2}\/\d{4})\.?$/);
   const repeat=/^(?:y )?(?:cuanto (?:me )?(?:saldria|seria|sale|es|cuesta)|cuanto|total|el total)(?: en total)?$/.test(t);
   if(!match && !duration && !range && !repeat)return null;
@@ -83,12 +84,14 @@ export function amountFollowUp(message,history,lang="es",rates=[]){
     const options=[{slug:category.slug,rooms}];
     if(range){
       const [arrival,departure]=range.slice(1).map(v=>v.split("/").reverse().map(n=>n.padStart(2,"0")).join("-"));
-      return stayEstimate({arrival,departure,options},lang,rates);
+      return pastArrivalQuestion(arrival,today,lang) || stayEstimate({arrival,departure,options},lang,rates);
     }
+    const past=pastArrivalQuestion(start,today,lang);
+    if(past)return past;
     if(duration){
       const n=Number(duration[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(duration[1]);
       if(n<1 || n>60)return null;
-      const departure=new Date(Date.parse(start)+n*86400000).toISOString().slice(0,10);
+      const departure=new Date(Date.parse(duration[2]?end:start)+n*86400000).toISOString().slice(0,10);
       return stayEstimate({arrival:start,departure,options},lang,rates);
     }
     total=Number(exact.split("\n")[2]?.split(" = S/ ")[1]);

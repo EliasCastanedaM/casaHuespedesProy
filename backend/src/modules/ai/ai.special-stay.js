@@ -6,38 +6,78 @@ export function approvedLimits(rules) {
   return {maxGuests:positive(config?.max_regular_guests), maxNights:positive(config?.max_regular_nights)};
 }
 
+const validDate = x => /^\d{4}-\d{2}-\d{2}$/.test(x) && Number.isFinite(Date.parse(x)) &&
+    new Date(x).toISOString().slice(0,10) === x;
+
+export function pastArrivalQuestion(arrival, today, lang="es") {
+  if (!today || !validDate(arrival) || arrival >= today) return null;
+  const prompts = {
+    es:"Esa fecha de llegada ya pasó. ¿Me confirmas las fechas de entrada y salida, incluido el año?",
+    en:"That arrival date has passed. Could you confirm check-in and check-out, including the year?",
+    pt:"Essa data de chegada já passou. Pode confirmar a entrada e a saída, incluindo o ano?",
+    fr:"Cette date d’arrivée est passée. Pouvez-vous confirmer les dates d’arrivée et de départ, année comprise ?"
+  };
+  return prompts[lang] || prompts.es;
+}
+
 export function exceedsLimit(stay, {maxGuests,maxNights}) {
   if (!stay) return false;
   const guests = (stay.adults || 0) + (stay.ages?.length || 0);
-  const validDate = x => /^\d{4}-\d{2}-\d{2}$/.test(x) && Number.isFinite(Date.parse(x)) &&
-    new Date(x).toISOString().slice(0,10) === x;
   const nights = validDate(stay.arrival) && validDate(stay.departure)
     ? (Date.parse(stay.departure)-Date.parse(stay.arrival))/86400000 : stay.nights;
   return Boolean((maxGuests > 0 && guests > maxGuests) || (maxNights > 0 && nights > maxNights));
 }
 
-// Handle simple requests before the reservation menu or pricing shortcuts.
-// Ambiguous requests go through structured stay extraction.
+const months = "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split(" ");
+const pad = n => String(n).padStart(2,"0");
+const isoDay = (day, month, year) => year+"-"+pad(month)+"-"+pad(day);
+
+// Only resolve complete dates for the past-arrival check. A yearless range may establish a
+// minimum duration for routing, but never supplies a guessed booking year.
+export function explicitRange(message) {
+  const text = String(message).toLowerCase().replace(/\s+/g," ");
+  const dates = [...text.matchAll(/\b(\d{4}-\d\d-\d\d|\d\d?\/\d\d?\/\d{4})\b/g)]
+    .map(([d])=>d.includes("/") ? isoDay(...d.split("/")) : d);
+  if (dates.length===2) return {arrival:dates[0],departure:dates[1]};
+  const range = text.match(/\bdel?\s+(\d{1,2})(?: de ([a-z]+)(?: (?:del? )?(\d{4}))?)? al? (\d{1,2}) de ([a-z]+)(?: (?:del? )?(\d{4}))?\b/);
+  if (!range) return {};
+  const [,from,month1,year1,to,month2,year2] = range;
+  const first = months.indexOf(month1 || month2)+1, last = months.indexOf(month2)+1;
+  if (!first || !last) return {};
+  if (year2 && (year1 || first===last)) {
+    return {arrival:isoDay(from,first,year1 || year2),departure:isoDay(to,last,year2)};
+  }
+  // Check a common and a leap year. A range spanning February may differ by a day.
+  const durations=[];
+  for (const year of [2000,2001]) {
+    const start=isoDay(from,first,year), end=isoDay(to,last,year+Number(last<first));
+    if (validDate(start) && validDate(end)) durations.push((Date.parse(end)-Date.parse(start))/86400000);
+  }
+  return durations.length ? {nights:Math.max(0,Math.min(...durations))} : {};
+}
+
+// Resolve clear quantities before the reservation menu. A total and its
+// breakdown describe the same group. Count only additive child categories.
 export function explicitExcess(message, limits) {
   if (!limits.maxGuests && !limits.maxNights) return false;
   const words = ["cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce"];
   const text = String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
-    .replace(/\b(uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>words.indexOf(w));
+    .replace(/\s+/g," ").trim()
+    .replace(/\b(?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>w==="un"||w==="una"?1:words.indexOf(w));
   if (/\b(?:no somos|ya no|en vez de|no quiero|no deseo|cancelar|vuelos?|pasajes?|restaurantes?|taxis?|mesas?|tareas?)\b/.test(text)) return false;
-  const total = Number(text.match(/\b(\d+)\s+(?:personas?|huespedes?|guests?|pessoas?|personnes?)\b/)?.[1] || 0);
-  const adults = Number(text.match(/\b(\d+)\s+(?:adultos?|adults?|adultes?)\b/)?.[1] || 0);
-  const children = Number(text.match(/\b(\d+)\s+(?:ninos?|menores?|bebes?|children|enfants?|criancas?)\b/)?.[1] || 0);
-  // “Del 2 al 8 de enero” is six nights even without a year. Do not
-  // infer a change of month, or interpret a range of ages as dates.
-  const range = text.match(/\bdel?\s+(\d{1,2})\s+al?\s+(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/);
-  const days = {febrero:29,abril:30,junio:30,septiembre:30,noviembre:30};
-  const duration = range && Number(range[1]) > 0 && Number(range[2]) <= (days[range[3]] ?? 31)
-    ? Math.max(0, Number(range[2])-Number(range[1])) : 0;
-  const nights = duration || Number(text.match(/\b(\d+)\s+(?:noches?|nights?|nuits?|noites?)\b/)?.[1] || 0);
-  const dates = [...text.matchAll(/\b(\d{4}-\d\d-\d\d|\d\d?\/\d\d?\/\d{4})\b/g)]
-    .map(([d])=>d.includes("/") ? d.split("/").reverse().map(x=>x.padStart(2,"0")).join("-") : d);
-  return exceedsLimit({adults:Math.max(total,adults+children),nights,
-    arrival:dates.length===2?dates[0]:null,departure:dates.length===2?dates[1]:null},limits);
+  const total = Number(text.match(/\b(\d+) (?:personas?|huespedes?|guests?|pessoas?|personnes?)\b/)?.[1]
+    ?? text.match(/\b(?:somos|reservar para) (\d{1,2})(?=[.!?,]*$| por \d+ noches?\b)/)?.[1] ?? 0);
+  const adults = Number(text.match(/\b(\d+) (?:adultos?|adults?|adultes?)\b/)?.[1] || 0);
+  const minors = [...text.matchAll(/\b(\d+) (?:nin[oa]s?|menor(?:es)?|bebes?|hij[oa]s?|children|enfants?|criancas?)\b/g)];
+  let children = 0, end;
+  for (const part of minors) {
+    if (end !== undefined && !/^(?: de \d+ anos?)? *(?:,|y|e|\+|mas|and) *$/.test(text.slice(end,part.index))) break;
+    children += Number(part[1]);
+    end = part.index + part[0].length;
+  }
+  const range = explicitRange(text);
+  const nights = range.nights || Number(text.match(/\b(\d+) (?:noches?|nights?|nuits?|noites?)\b/)?.[1] || 0);
+  return exceedsLimit({...range,adults:Math.max(total,adults+children),nights},limits);
 }
 
 export function specialStay(lang="es") {

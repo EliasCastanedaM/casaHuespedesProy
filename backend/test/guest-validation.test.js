@@ -177,6 +177,8 @@ import {generateConsultationReply} from "../src/modules/ai/ai.service.js";
 import {REFERENCE_RATES} from "../src/modules/ai/ai.consultation.js";
 const fixture=catalog.map(c=>({...c,name:REFERENCE_RATES.find(r=>r.slug===c.slug).name,
  price_per_night:c.occupancy_rates[c.capacity]}));
+// These seasonal fixtures exercise both sides of the 2026/27 rate change.
+const beforeSeason=new Date("2026-12-23T17:00:00Z");
 const variants=[
  ["Recomiéndame una opción",{}],
  ["Queremos camas separadas",{separateBeds:true}],
@@ -194,7 +196,7 @@ for(const [preference,facts] of variants){
    const turn=async (message,changes)=>{
      Object.assign(expected,changes);
      let extracted=false;
-     const answer=await generateConsultationReply({channel:"whatsapp",externalUserId:"private-case",message,history},{
+     const answer=await generateConsultationReply({channel:"whatsapp",externalUserId:"private-case",message,history,now:beforeSeason},{
        loadCatalog:async()=>fixture,loadPolicies:async()=>rules,
        loadServices:async()=>[{slug:'mascotas',name:'Mascotas',requires_coordination:true,description:'Con autorización previa.'}],
        respond:async(request,meta)=>{
@@ -252,7 +254,7 @@ test("complete group requests survive a model outage without contacting inventor
  ];
  for(const [message,total] of questions){
    let attempts=0;
-   const r=await generateConsultationReply({channel:"whatsapp",message,history:[{author:"client",content:"Hola"}]},{
+   const r=await generateConsultationReply({channel:"whatsapp",message,now:beforeSeason,history:[{author:"client",content:"Hola"}]},{
      loadCatalog:async()=>fixture,loadPolicies:async()=>rules,
      respond:async()=>{attempts++;throw Error("offline");}
    });
@@ -319,7 +321,7 @@ test("los casos especiales nunca incluyen texto libre, importes ni disponibilida
     ["¿Cuánto sale el alojamiento para siete adultos y dos niños?",{adults:7,ages:[2,3],nights:1}]
   ];
   for(const [message,stay] of cases) {
-    const r=await generateConsultationReply({channel:"whatsapp",message,history:[{author:"client",content:stay?.options?"Del 01/01/2027 al 08/01/2027":"Hola"}]},{
+    const r=await generateConsultationReply({channel:"whatsapp",message,now:beforeSeason,history:[{author:"client",content:stay?.options?"Del 01/01/2027 al 08/01/2027":"Hola"}]},{
       loadCatalog:async()=>fixture,loadPolicies:async()=>specialRules,
       respond:async(_,m)=>({output_text:m.operation==="scope_classifier"?"HOTEL":
         JSON.stringify({stay,reply:"Disponibilidad confirmada por S/ 200",handoff:false})})
@@ -336,4 +338,77 @@ test("el cambio de fechas y la cantidad de noches respetan los límites por sepa
   assert.equal(explicitExcess("Quiero reservar del 2 al 7 de enero",nights),false);
   assert.equal(explicitExcess("Somos 15 personas una noche",nights),false);
   assert.equal(explicitExcess("del 30/12/2026 al 05/01/2027",nights),true);
+});
+
+import {withAssistantEmoji} from "../src/modules/ai/ai.presentation.js";
+
+test("reconoce grupos y fechas equivalentes sin duplicar menores ni confundir fechas con personas",()=>{
+  const limits=approvedLimits(specialRules);
+  for (const query of [
+    "para 8 adultos y un bebé", "para 7 adultos, una niña y un bebé",
+    "para nueve", "somos 9", "del 29 de diciembre al 5 de enero",
+    "del 29 de diciembre de 2026 al 5 de enero de 2027"
+  ]) assert.equal(explicitExcess("Quiero reservar "+query,limits),true,query);
+  for (const query of [
+    "para 7 adultos y un bebé", "para 8 personas, 6 adultos y 2 niños",
+    "para 6 adultos y dos menores, incluyendo un bebé", "para 8 adultos por 5 noches",
+    "del 29 de diciembre de 2026 al 3 de enero de 2027", "para 31/12/2026",
+    "del 31 de febrero de 2027 al 9 de marzo de 2027", "para 2 adultos y un niño de 9 años"
+  ]) assert.equal(explicitExcess("Quiero reservar "+query,limits),false,query);
+});
+
+const offlineTurn=(message,content,policies=rules,now=beforeSeason)=>generateConsultationReply({
+  channel:"whatsapp",message,now,
+  history:[content ? {author:"assistant",content} : {author:"client",content:"Hola"}]
+},{
+  loadCatalog:async()=>fixture,loadPolicies:async()=>policies,
+  respond:async()=>{throw Error("offline");}
+});
+
+test("el emoji de Meta conserva el importe, la ampliación y los límites de la estadía",async()=>{
+  const basis=describeParty(planParty({...triple,ages:[],...auditDates},fixture,rules));
+  const sent=withAssistantEmoji(basis);
+  assert.notEqual(sent,basis);
+  for(const config of [rules,specialRules]){
+    const first=await offlineTurn("¿O sea serían 480 soles?",sent,config);
+    assert.match(first.reply,/^Sí, así es/);
+    const more=await offlineTurn("¿Y una noche más?",sent,config);
+    assert.match(more.reply,/03\/01\/2027[\s\S]*S\/ 720/);
+    assert.equal(more.deterministic,true);
+    const again=await offlineTurn("¿Y una noche más?",withAssistantEmoji(first.reply),config);
+    assert.equal(again.reply,more.reply);
+  }
+  const tooLong=await offlineTurn("¿Y cuatro noches más?",sent,specialRules);
+  assert.equal(tooLong.mode,"special_stay");
+  assert.doesNotMatch(tooLong.reply,/S\/|disponibilidad/);
+  assert.equal(partyFollowUp("480",[{author:"assistant",content:sent.replace("480","1")}],fixture),null);
+  assert.equal(partyFollowUp("480",[{author:"client",content:sent}],fixture),null);
+  assert.match(ask("¿Y una noche más?"),/S\/ 720/);
+});
+
+test("la llegada se valida según el día de Lima, incluso al recuperar un cálculo",async()=>{
+  const q="Somos 3 adultos del 5 al 7 de enero de 2027 ¿cuánto cuesta?";
+  const before=new Date("2027-01-06T04:59:59Z"), after=new Date("2027-01-06T05:00:00Z");
+  assert.match((await offlineTurn(q,null,rules,before)).reply,/S\//);
+  const old=withAssistantEmoji(describeParty(planParty({...triple,ages:[],...auditDates},fixture,rules)));
+  for(const [message,previous] of [[q,null],["¿Y una noche más?",old],["¿Y una noche más?",quote],
+    ["Somos 3 adultos del 5 al 7 de enero de 2026 ¿cuánto cuesta?",null]]){
+    const result=await offlineTurn(message,previous,rules,after);
+    assert.match(result.reply,/ya pasó.*año/);
+    assert.doesNotMatch(result.reply,/S\//);
+  }
+});
+
+test("la extracción por modelo no puede cotizar fechas pasadas ni añadir un importe libre",async()=>{
+  for(const adults of [null,3]){
+    const stay={adults,ages:[],arrival:"2026-01-05",departure:"2026-01-07",options:[{slug:"triple",rooms:1}]};
+    const result=await generateConsultationReply({channel:"whatsapp",message:"¿Y para esas fechas cuánto sería?",
+      now:beforeSeason,history:[{author:"client",content:"Una triple del 5 al 7 de enero de 2026"}]},{
+      loadCatalog:async()=>fixture,loadPolicies:async()=>rules,
+      respond:async(_,m)=>({output_text:m.operation==="scope_classifier"?"HOTEL":
+        JSON.stringify({stay,reply:"S/ 100",handoff:false})})
+    });
+    assert.match(result.reply,/ya pasó.*año/);
+    assert.doesNotMatch(result.reply,/S\//);
+  }
 });
