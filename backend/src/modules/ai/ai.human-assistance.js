@@ -7,7 +7,7 @@ export const HUMAN_ASSISTANCE_OFFER =
   "Claro 😊. Si prefieres atención humana, puedo avisar a un asesor para que continúe contigo por aquí. ¿Deseas que te contacte?";
 
 export const HUMAN_ASSISTANCE_REPLY =
-  "¡Listo! 😊 Ya registré tu solicitud.\n\nPuedes dejar tu consulta aquí mismo o contarnos qué problema tuviste. En unos minutos, un asesor de Casa Huéspedes Pimentel te responderá personalmente por este chat.\n\nSi prefieres una atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
+  "¡Listo! 😊 Ya registré tu solicitud.\n\nPuedes dejar tu consulta aquí mismo o contarnos qué problema tuviste. Un asesor de Casa Huéspedes Pimentel te responderá personalmente por este chat.\n\nSi prefieres una atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
 
 function normalize(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -21,6 +21,7 @@ export function isHumanAssistanceRequest(message) {
       && !/\bno (?:quiero|necesito) (?:la |una )?(?:ia|bot|asistente virtual)\b/.test(text)) return false;
   if (/^no (?:quiero|necesito|deseo|busco)\s+(?:(?:hablar con|contactar a)\s+)?(?:(?:un|una|el|la|al)\s+)?(?:humano|asesor|persona|recepcionista)\b/.test(text)) return false;
   if (/\b(?:no (?:me )?(?:pases|derives|comuniques)|no (?:hace falta|es necesario)|no human (?:help|support)|pas de conseiller)\b/.test(text)) return false;
+  if (/^(?:mejor |prefiero )?con (?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcionista)(?: por favor| porfa)?$/.test(text)) return true;
   return [
     /\b(?:pasame|comunicame|derivame|transfiereme)\s+(?:a |con )?(?:un |una |la |el )?(?:persona|humano|asesora?|recepcion|agente)\b/,
     /\b(?:hablar|comunicar(?:me)?|contactar(?:me)?|llamar)\b.{0,40}\b(?:persona|personal|alguien|humano|asesor[a]?|agente|recepcion(?:ista)?|administrador|dueno|pepe)\b/,
@@ -83,6 +84,9 @@ export function isReservationContactRequest(message) {
   if (!t || t.length>320 || /\b(?:no (?:quiero|deseo|necesito)|sin reservar|solo (?:consulto|quiero informacion)|dont want|do not want|nao quero|ne veux pas|vuelos?|pasajes?|restaurantes?|mesas?|taxis?|citas?|entradas?|tesis|tareas?|programacion)\b/.test(t)) return false;
   // Answer ordinary or compound price/service questions through the advisor.
   if (/\b(?:precio[s]?|tarifa[s]?|cuanto|costo[s]?|fotos?|desayuno|mascotas?|servicios?|prices?|rates?|how much|combien|tarifs?|quanto|precos?)\b/.test(t)) return false;
+  const question=t.replace(/^(?:hola |buen[ao]s (?:dias|tardes|noches) )+/, "")
+    .replace(/^(?:me podrias? decir si |quisiera saber si |quiero saber si )/, "");
+  if (/^(?:quiero disponibilidad|(?:hay|tienes?|tienen|tendras?|tendran) (?:disponibilidad|(?:alguna |una )?(?:habitacion(?:es)?|cuartos?)\b.*\b(?:disponibles?|hoy|manana|para|el dia|del|esta noche)))\b/.test(question)) return true;
   return /^(?:hola )?(?:quiero|quisiera|deseo|necesito|puedo|podemos|me gustaria|vamos a)\s+(?:reservar|hacer (?:una |la )?reserva|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen) (?:disponibilidad|habitaciones?|cuartos?))\b/.test(t)
     || /^(?:como (?:puedo |podemos |hago para )?(?:reservar|hacer una reserva)|(?:tienen|hay|tendran|quisiera saber si (?:tienen|hay)) (?:disponibilidad|(?:alguna |una |la )?(?:habitaciones?|cuartos?|doble|triple|matrimonial|familiar)\b.*\b(?:disponib\w*|hoy|manana|para|fecha|noche))|consultar disponibilidad|disponibilidad|reservar|hacer una reserva)\b/.test(t)
     || /^(?:i (?:want|would like|need) to (?:book|reserve|check availability)|can i book|how (?:can|do) i book|do you have (?:a |any )?rooms? available|is (?:a |the )?room available)\b/.test(t)

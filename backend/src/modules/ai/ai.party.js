@@ -1,5 +1,6 @@
+import {approvedLimits, exceedsLimit} from "./ai.special-stay.js";
 import {categoryBedPlan,guestComposition} from "../rooms/guestComposition.js";
-import { REFERENCE_RATES } from "./ai.consultation.js";
+import { REFERENCE_RATES, activeUnits } from "./ai.consultation.js";
 import { WEB_SEASON } from "../rooms/webSeasonPricing.js";
 
 // Only supplied by server code. The model extracts facts, never money or policy.
@@ -10,6 +11,7 @@ const iso = t => new Date(t).toISOString().slice(0,10);
 
 export function planParty(stay, catalog, rules={}) {
   const {adults,ages,separateBeds=false,requested=[],arrival,departure,nights,roomCount}=stay;
+  if (exceedsLimit(stay,approvedLimits(rules))) return {ask:"special"};
   if (!Number.isInteger(adults)||adults<1||!Array.isArray(ages)) return {ask:"party"};
   const people=adults+ages.length;
   const dated=!!(arrival||departure);
@@ -47,15 +49,17 @@ export function planParty(stay, catalog, rules={}) {
     const party=guestComposition(state), rows=[];
     for(const row of catalog){
       const ref=REFERENCE_RATES.find(r=>r.slug===row.slug);
-      if(!ref)continue;
+      if(!ref || !activeUnits(row))continue;
+      if("price_per_night" in row && !(Number.isFinite(row.price_per_night) && row.price_per_night>0))continue;
       const layout=categoryBedPlan(row,state,{allowAssumedSharing:false});
       if(!layout.fits||!layout.beds.known||layout.required_places>row.capacity+Number(layout.parents_share_one_half_bed))continue;
-      const base=row.occupancy_rates?.[party.pricedAdults];
+      const base = party.pricedAdults === row.capacity && "price_per_night" in row
+        ? row.price_per_night : row.occupancy_rates?.[party.pricedAdults];
       const seasonal=WEB_SEASON.rates[ref.slug];
       const nightly=days.length?days.map(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end?seasonal:base):[base];
       if(nightly.some(n=>!Number.isFinite(n)||n<=0))continue;
       const cents=nightly.reduce((a,n)=>a+Math.round(n*100),0)*(dated?1:(length||1));
-      rows.push({slug:ref.slug,name:ref.name,count:party.total,adults:adultCount,ages:state.child_ages,
+      rows.push({slug:ref.slug,name:row.name || ref.name,units:activeUnits(row),count:party.total,adults:adultCount,ages:state.child_ages,
         cents,beds:layout.beds.double+layout.beds.single,nightly,shared:layout.shared_children,parentsShare:layout.parents_share_one_half_bed,
         extra:row.capacity-party.pricedAdults});
     }
@@ -71,6 +75,8 @@ export function planParty(stay, catalog, rules={}) {
         for(let k=path.k;k<=Math.min(ordered.length,path.k+8);k++){
           if(path.a+a===adults&&k!==ordered.length)continue;
           for(const o of choices(a,path.k,k)){
+            // Check before pruning so impossible options cannot displace valid ones.
+            if (path.rooms.filter(r => r.slug === o.slug).length >= o.units) continue;
             const total=(path.a+a)+"/"+k;
             const candidate={rooms:[...path.rooms,o],a:path.a+a,k,cents:path.cents+o.cents,
               penalty:path.penalty+Number(wanted.size>0&&!wanted.has(o.slug)),extra:path.extra+o.extra};
@@ -157,7 +163,7 @@ export function partyFollowUp(message, history, catalog, lang="es"){
   const previous=String(last.content||"").replace(/^Sí, así es 😊\n/,"");
   const match=previous.match(/^Opciones de alojamiento · personas: (\d+) · (\d\d\/\d\d\/\d{4}) – (\d\d\/\d\d\/\d{4})\n\n1\. (.+?) \(adultos: (\d+), camas:/);
   if(!match||match[1]!==match[5])return null;
-  const ref=REFERENCE_RATES.find(r=>r.name===match[4]);
+  const ref=catalog.find(r=>(r.name || REFERENCE_RATES.find(x=>x.slug===r.slug)?.name)===match[4]);
   if(!ref)return null;
   const [arrival,departure]=match.slice(2,4).map(v=>v.split("/").reverse().join("-"));
   const facts={adults:Number(match[1]),ages:[],arrival,departure,requested:[ref.slug],roomCount:1};

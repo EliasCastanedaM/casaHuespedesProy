@@ -12,6 +12,8 @@ const FIELD_LABELS = {
   charge_frequency:"Forma de cobro",
   adult_rate_confirmed:"¿Desde los 9 años se cobra como adulto?",
   percent_of_min_max_differential:"Porcentaje del diferencial (%)",
+  max_regular_guests:"Máximo de huéspedes para cotización regular",
+  max_regular_nights:"Máximo de noches para cotización regular",
   min_total_guests:"Huéspedes mínimos para grupo",
   lower_percent:"Variación mínima (%)",
   upper_percent:"Variación máxima (%)",
@@ -169,7 +171,7 @@ export default function CommercialAdmin() {
   },[editableRules,selectedCode]);
   useEffect(()=>{
     if(selected) setChanges(Object.fromEntries(Object.keys(spec)
-      .map(key=>[key,selected.config[key]??null])));
+      .map(key=>[key,selected.config[key]??spec[key].default??null])));
   },[selectedCode,data]);
 
   async function send(path,payload,message) {
@@ -185,7 +187,7 @@ export default function CommercialAdmin() {
   async function proposeRule(e){
     e.preventDefault();
     const delta=Object.fromEntries(Object.entries(changes)
-      .filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(selected?.config?.[k])));
+      .filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(selected?.config?.[k]??spec[k]?.default??null)));
     if(!Object.keys(delta).length){setError("Primero modifica un dato de la regla.");return;}
     if(Object.values(delta).some(v=>v==="")){setError("Completa los valores numéricos.");return;}
     const ok=await send(`/admin/commercial/rules/${selectedCode}/proposals`,
@@ -301,6 +303,13 @@ export default function CommercialAdmin() {
                   <p className="mt-3 text-sm text-[#6f6258]">
                     Los cambios quedarán como propuesta hasta que un administrador los apruebe.
                   </p>
+                  {selectedCode==="grupos_8" && (
+                    <p className="mt-3 rounded-xl bg-[#eef6f4] p-3 text-sm text-[#154b4f]">
+                      Con autorización del dueño, indica los máximos para cotizar. Un cero desactiva
+                      ese límite. Si se supera cualquiera, el asesor recibe el caso sin cotización.
+                      El mínimo para tarifas de grupo se gestiona por separado.
+                    </p>
+                  )}
                   <form onSubmit={proposeRule} className="mt-6 space-y-5">
                     {Object.keys(spec).length===0?<p>Esta regla solo puede revisarse; no tiene edición habilitada.</p>
                       :Object.entries(spec).map(([key,field])=>(

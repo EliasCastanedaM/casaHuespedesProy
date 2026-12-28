@@ -64,3 +64,23 @@ test("marcar resuelta guarda estado sin modificar el modo de atención", async (
   assert.match(captured.sql, /SET resolved_at/);
   assert.doesNotMatch(captured.sql, /SET handoff_active/);
 });
+
+test("los avisos del panel se pueden filtrar por canal y estado del último mensaje",async()=>{
+  const db={query:async(sql,params)=>{
+    assert.match(sql,/INTERVAL '2 hours'/);
+    assert.match(sql,/direction='outgoing'\s+AND m\.status='failed'/);
+    if(params) {
+      assert.equal(params[0],"whatsapp");
+      return {rows:[{filter:params[2]}]};
+    }
+    return {rows:[{channel:"whatsapp",overdue:"2",failed:1},{channel:"instagram",overdue:1}]};
+  }};
+  const dashboard=await getConversationDashboard(db);
+  assert.equal(dashboard.overdue,3);
+  assert.equal(dashboard.failed,1);
+  assert.equal(dashboard.channels.facebook.failed,0);
+  for(const status of ["overdue","failed"]){
+    const rows=await listConversations(db,{status,channel:"whatsapp"});
+    assert.equal(rows[0].filter,status);
+  }
+});

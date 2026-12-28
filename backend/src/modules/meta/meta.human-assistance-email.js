@@ -32,7 +32,7 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   const transcript = summary.split("\n").map(escapeHtml).join("<br>");
   const html = "<div style='font-family:Arial,sans-serif;color:#263238;max-width:680px;margin:auto'>" +
     "<h1 style='color:#003647'>Solicitud de atención humana</h1>" +
-    "<p>Un huésped pidió hablar con una persona. La conversación quedó en modo manual.</p>" +
+    "<p>Revisar la solicitud del huésped desde el panel. Si requiere una propuesta personalizada, completar los datos pendientes por el chat.</p>" +
     "<p><b>Cliente:</b> " + escapeHtml(customerName || "Sin nombre confirmado") +
     "<br><b>Canal:</b> " + escapeHtml(channel) +
     "<br><b>Contacto:</b> " + escapeHtml(externalUserId) +

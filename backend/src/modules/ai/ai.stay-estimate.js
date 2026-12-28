@@ -1,5 +1,5 @@
 import { WEB_SEASON, webStayQuote } from "../rooms/webSeasonPricing.js";
-import { REFERENCE_RATES } from "./ai.consultation.js";
+import { activeUnits } from "./ai.consultation.js";
 
 const words = {
   es: ["Estimado de alojamiento", "noche", "noches", "Tarifa base", "Temporada web", "La administración debe confirmar la disponibilidad y la tarifa final.", "¿Qué día llegas y qué día sales?", "Sí, así es", "El estimado sería", "habitaciones"],
@@ -19,7 +19,7 @@ const nightsText = (n,w) => n+" "+w[n===1?1:2];
 
 // The model extracts the stay only. Rates, date boundaries and totals come
 // exclusively from the published catalog. Alternatives are never added together.
-export function stayEstimate(stay, lang="es",rates=REFERENCE_RATES) {
+export function stayEstimate(stay, lang="es",rates=[]) {
   if (!stay?.options?.length) return null;
   const w=words[lang] || words.es;
   const {arrival, departure, nights} = stay;
@@ -30,7 +30,12 @@ export function stayEstimate(stay, lang="es",rates=REFERENCE_RATES) {
   const lines=[];
   for(const {slug, rooms} of stay.options.slice(0,rates.length)) {
     const category=rates.find(r=>r.slug===slug);
-    if(!category || !Number.isInteger(rooms) || rooms<1 || rooms>99) return null;
+    if(!category || !Number.isInteger(rooms) || rooms<1 || rooms>activeUnits(category)) {
+      return ({es:"Esa combinación requiere revisión. ¿Deseas que un asesor te ayude con otras opciones?",
+        en:"Would you like an advisor to review other room options?",
+        pt:"Deseja que um atendente avalie outras opções?",
+        fr:"Souhaitez-vous examiner d’autres options avec un conseiller ?"})[lang] || w[5];
+    }
     const base=category.night, seasonal=WEB_SEASON.rates[slug];
     const name=category.name+(rooms>1?" · "+rooms+" "+w[9]:"");
     const part=(n,price)=>nightsText(n,w)+" × "+money(price)+(rooms>1?" × "+rooms:"");
@@ -51,7 +56,7 @@ export function stayEstimate(stay, lang="es",rates=REFERENCE_RATES) {
 
 // Resolve a bare amount against the immediately preceding, unambiguous quote.
 // Ignore amounts from guests as pricing inputs, including incorrect guesses.
-export function amountFollowUp(message,history,lang="es",rates=REFERENCE_RATES){
+export function amountFollowUp(message,history,lang="es",rates=[]){
   const t=String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/,00(?=\D|$)/g,".00").replace(/[¿?¡!,]/g," ").replace(/\s+/g," ").trim();
   const match=t.match(/^(?:(?:o\s*sea|entonces|en total|seria[n]?|son|sale|so|that is|entao|donc|seriam|total|de)\s+)*(?:s\/\.?\s*)?(\d{2,6})(?:\.00)?(?:\s+soles)?(?:\s+en total)?\s*\.?$/);
   const last=history?.at(-1);

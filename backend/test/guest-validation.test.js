@@ -77,6 +77,9 @@ const catalog=[
     }
   }
 ];
+const units={matrimonial:2,"matrimonial-ejecutiva":3,doble:2,triple:4,familiar:1,"familiar-2":1};
+for (const c of catalog) c.active_quantity=units[c.slug];
+const rateFixture=catalog.map(c=>({...c,name:REFERENCE_RATES.find(r=>r.slug===c.slug).name,night:c.occupancy_rates[c.capacity]}));
 const verified=config=>({review_status:"verified",config});
 const rules={
  ninos_0_4:verified({max_age:4,no_charge_when_using_existing_beds:true}),
@@ -86,8 +89,8 @@ const rules={
 };
 const plan=(s,config=rules)=>planParty({adults:2,ages:[],nights:2,...s},catalog,config);
 const triple={adults:3,requested:["triple"]};
-const quote=stayEstimate({arrival:"2026-12-26",departure:"2026-12-28",options:[{slug:"triple",rooms:1}]});
-const ask=(question,content=quote)=>amountFollowUp(question,[{author:"assistant",content}]);
+const quote=stayEstimate({arrival:"2026-12-26",departure:"2026-12-28",options:[{slug:"triple",rooms:1}]},"es",rateFixture);
+const ask=(question,content=quote)=>amountFollowUp(question,[{author:"assistant",content}],"es",rateFixture);
 let n=0;
 function cases(topic,list,fn){
  for(const [i,q] of list.entries()){
@@ -261,4 +264,76 @@ test("complete group requests survive a model outage without contacting inventor
     "2 adultos y 2 niños de 3 del 1 al 3 de enero de 2027 cuánto sale",
     "2 adultos del 1 al 3 de enero cuanto sale",questions[0][0]+" Reserva ahora"])
    assert.equal(explicitFamilyStay(q),null);
+});
+
+import {catalogRates,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
+import {approvedLimits,exceedsLimit,explicitExcess} from "../src/modules/ai/ai.special-stay.js";
+
+const auditDates={arrival:"2026-12-31",departure:"2027-01-02"};
+const preferences=[{}, {separateBeds:true}, ...["familiar","matrimonial","doble","triple"].map(slug=>({requested:[slug]}))];
+for(const [i,[adults,ages]] of pdf.entries()) for(const pref of preferences){
+  test("unidades físicas · grupo "+(i+1)+" · "+JSON.stringify(pref),()=>{
+    const result=planParty({...auditDates,adults,ages,...pref},fixture,rules);
+    assert.ok(result.plans?.length,"debe conservar al menos una alternativa viable");
+    for (const option of result.plans){
+      assert.equal(option.rooms.reduce((n,r)=>n+r.count,0),adults+ages.length);
+      for(const {slug} of option.rooms){
+        assert.ok(option.rooms.filter(r=>r.slug===slug).length<=units[slug],slug);
+      }
+    }
+  });
+}
+
+test("el catálogo activo y el precio completo prevalecen sobre importes antiguos",()=>{
+  const changed=fixture.map(c=>({...c,total_quantity:9,active_quantity:c.slug==="triple"?1:0,price_per_night:222}));
+  const rates=catalogRates(changed);
+  assert.equal(rates.length,1);
+  assert.equal(rates[0].night,222);
+  assert.doesNotMatch(consultationPrompt("",rates),/active_quantity/);
+  assert.equal(planParty({adults:3,ages:[],nights:1},changed).plans[0].cents,22200);
+  assert.equal(planParty({adults:6,ages:[],nights:1},changed).ask,"split");
+  const ask=rooms=>stayEstimate({options:[{slug:"triple",rooms}],nights:1},"es",rates);
+  assert.match(ask(1),/S\/ 222/);
+  assert.doesNotMatch(ask(2),/S\//);
+});
+
+const specialRules={grupos_8:verified({min_total_guests:8,max_regular_guests:8,max_regular_nights:5})};
+test("los límites son independientes, estrictos y requieren aprobación",()=>{
+  const limits=approvedLimits(specialRules);
+  assert.equal(exceedsLimit({adults:6,ages:[0,5],nights:5},limits),false);
+  assert.equal(exceedsLimit({adults:7,ages:[null,null]},limits),true);
+  assert.equal(exceedsLimit({adults:2,arrival:"2026-12-29",departure:"2027-01-04"},limits),true);
+  assert.equal(explicitExcess("Somos nueve personas",limits),true);
+  assert.equal(explicitExcess("No somos 9 personas",limits),false);
+  for(const rule of [verified({min_total_guests:8}),verified({max_regular_guests:0}),
+    {...specialRules.grupos_8,active:false},{...specialRules.grupos_8,review_status:"pending_review"}]){
+    assert.equal(explicitExcess("Somos 12 personas por 7 noches",approvedLimits({grupos_8:rule})),false);
+  }
+});
+
+test("los casos especiales nunca incluyen texto libre, importes ni disponibilidad",async()=>{
+  const cases=[
+    ["Somos 9 adultos del 2 al 3 de enero de 2027 cuánto cuesta",null],
+    ["2 adultos del 2 al 8 de enero de 2027 cuánto sale",null],
+    ["¿Cuánto sale la Triple para las fechas anteriores?",{adults:null,ages:[],nights:7,options:[{slug:"triple",rooms:1}]}],
+    ["¿Cuánto sale el alojamiento para siete adultos y dos niños?",{adults:7,ages:[2,3],nights:1}]
+  ];
+  for(const [message,stay] of cases) {
+    const r=await generateConsultationReply({channel:"whatsapp",message,history:[{author:"client",content:stay?.options?"Del 01/01/2027 al 08/01/2027":"Hola"}]},{
+      loadCatalog:async()=>fixture,loadPolicies:async()=>specialRules,
+      respond:async(_,m)=>({output_text:m.operation==="scope_classifier"?"HOTEL":
+        JSON.stringify({stay,reply:"Disponibilidad confirmada por S/ 200",handoff:false})})
+    });
+    assert.equal(r.mode,"special_stay",message);
+    assert.doesNotMatch(r.reply,/S\/|disponibilidad|rechaz/i);
+    assert.match(r.reply,/nombre.*contacto.*noches.*adultos.*menores/);
+  }
+});
+
+test("el cambio de fechas y la cantidad de noches respetan los límites por separado",()=>{
+  const nights=approvedLimits({grupos_8:verified({max_regular_nights:5})});
+  assert.equal(explicitExcess("Quiero reservar del 2 al 8 de enero",nights),true);
+  assert.equal(explicitExcess("Quiero reservar del 2 al 7 de enero",nights),false);
+  assert.equal(explicitExcess("Somos 15 personas una noche",nights),false);
+  assert.equal(explicitExcess("del 30/12/2026 al 05/01/2027",nights),true);
 });
