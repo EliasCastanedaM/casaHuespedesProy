@@ -10,7 +10,12 @@ export const EDITABLE_RULES = Object.freeze({
   },
   ninos_9_mas: { adult_rate_confirmed: { type: "boolean" } },
   ninos_5_8: { percent_of_min_max_differential: { type: "number", min: 0, max: 100 } },
-  grupos_8: { min_total_guests: { type: "integer", min: 8, max: 100 } },
+  grupos_8: {
+    min_total_guests: { type: "integer", min: 8, max: 100 },
+    // Independent of eligibility for group rates. Zero disables a limit.
+    max_regular_guests: { type: "integer", default: 0, min: 0, max: 100 },
+    max_regular_nights: { type: "integer", default: 0, min: 0, max: 366 },
+  },
   rango_anual: {
     lower_percent: { type: "number", min: -30, max: 0 },
     upper_percent: { type: "number", min: 0, max: 50 },

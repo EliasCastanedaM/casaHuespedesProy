@@ -60,7 +60,8 @@ for (const channel of ["whatsapp", "instagram", "facebook"]) {
     const f = fixture(channel);
     assert.equal((await f.turn("Quiero hablar con una persona")).status, "handoff_requested");
     assert.equal(f.sent[0], HUMAN_ASSISTANCE_REPLY);
-    assert.match(f.sent[0], /en unos minutos.*asesor/i);
+    assert.match(f.sent[0], /un asesor/i);
+    assert.doesNotMatch(f.sent[0], /en unos minutos/i);
     assert.ok(f.sent[0].includes("+51 901 551 287"));
     assert.equal(f.handoff(), true);
     assert.deepEqual(f.generated, []);
@@ -206,4 +207,35 @@ test("three Meta channels offer a choice, notify once on human selection, and th
    assert.equal(alerts.length,1);
   }
  }finally{if(saved===undefined)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=saved;}
+});
+
+test("selección coloquial de asesor y consultas de disponibilidad",()=>{
+  for(const q of ["Con un asesor por favor","mejor con una persona","con una asesora porfa"])
+    assert.equal(isHumanAssistanceRequest(q),true,q);
+  for(const q of ["no quiero un asesor","prefiero seguir con el asesor virtual","una habitación para una persona"])
+    assert.equal(isHumanAssistanceRequest(q),false,q);
+  for(const q of ["Hola, tendrá habitación para 3 personas el día 31 al 01 por favor",
+    "Hay habitación disponible","Me podría decir si tiene disponibilidad para mañana",
+    "Quisiera saber si tienen habitación para el 31","quiero disponibilidad","tienes habitaciones disponibles para el 31"])
+    assert.equal(isReservationContactRequest(q),true,q);
+});
+
+test("un caso especial activa una sola derivación y conserva el modo manual",async()=>{
+  const prev=process.env.CHP_CONSULTATION_ONLY;
+  process.env.CHP_CONSULTATION_ONLY="true";
+  try {
+    for(const channel of ["whatsapp","instagram","facebook"]){
+      const f=fixture(channel), alerts=[];
+      const send=(text,id)=>processMetaMessage(f.incoming(text,id),f.dependencies(id,{
+        loadPolicies:async()=>({grupos_8:{review_status:"verified",config:{max_regular_nights:3}}}),
+        notifyHumanAssistance:async(_,incomingId)=>alerts.push(incomingId)
+      }));
+      assert.equal((await send("Quiero reservar por 4 noches",901)).status,"handoff_requested");
+      assert.match(f.sent[0],/propuesta personalizada/);
+      assert.doesNotMatch(f.sent[0],/S\/|disponibilidad/);
+      assert.equal((await send("Hola",902)).status,"handoff_active");
+      assert.deepEqual(alerts,[901]);
+      assert.deepEqual(f.generated,[]);
+    }
+  } finally { if(prev===undefined)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=prev; }
 });

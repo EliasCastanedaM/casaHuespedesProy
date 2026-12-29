@@ -1,5 +1,7 @@
+import {withAssistantEmoji} from "./ai.presentation.js";
+import {approvedLimits, exceedsLimit} from "./ai.special-stay.js";
 import {categoryBedPlan,guestComposition} from "../rooms/guestComposition.js";
-import { REFERENCE_RATES } from "./ai.consultation.js";
+import { REFERENCE_RATES, activeUnits } from "./ai.consultation.js";
 import { WEB_SEASON } from "../rooms/webSeasonPricing.js";
 
 // Only supplied by server code. The model extracts facts, never money or policy.
@@ -10,6 +12,7 @@ const iso = t => new Date(t).toISOString().slice(0,10);
 
 export function planParty(stay, catalog, rules={}) {
   const {adults,ages,separateBeds=false,requested=[],arrival,departure,nights,roomCount}=stay;
+  if (exceedsLimit(stay,approvedLimits(rules))) return {ask:"special"};
   if (!Number.isInteger(adults)||adults<1||!Array.isArray(ages)) return {ask:"party"};
   const people=adults+ages.length;
   const dated=!!(arrival||departure);
@@ -47,15 +50,17 @@ export function planParty(stay, catalog, rules={}) {
     const party=guestComposition(state), rows=[];
     for(const row of catalog){
       const ref=REFERENCE_RATES.find(r=>r.slug===row.slug);
-      if(!ref)continue;
+      if(!ref || !activeUnits(row))continue;
+      if("price_per_night" in row && !(Number.isFinite(row.price_per_night) && row.price_per_night>0))continue;
       const layout=categoryBedPlan(row,state,{allowAssumedSharing:false});
       if(!layout.fits||!layout.beds.known||layout.required_places>row.capacity+Number(layout.parents_share_one_half_bed))continue;
-      const base=row.occupancy_rates?.[party.pricedAdults];
+      const base = party.pricedAdults === row.capacity && "price_per_night" in row
+        ? row.price_per_night : row.occupancy_rates?.[party.pricedAdults];
       const seasonal=WEB_SEASON.rates[ref.slug];
       const nightly=days.length?days.map(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end?seasonal:base):[base];
       if(nightly.some(n=>!Number.isFinite(n)||n<=0))continue;
       const cents=nightly.reduce((a,n)=>a+Math.round(n*100),0)*(dated?1:(length||1));
-      rows.push({slug:ref.slug,name:ref.name,count:party.total,adults:adultCount,ages:state.child_ages,
+      rows.push({slug:ref.slug,name:row.name || ref.name,units:activeUnits(row),count:party.total,adults:adultCount,ages:state.child_ages,
         cents,beds:layout.beds.double+layout.beds.single,nightly,shared:layout.shared_children,parentsShare:layout.parents_share_one_half_bed,
         extra:row.capacity-party.pricedAdults});
     }
@@ -71,6 +76,8 @@ export function planParty(stay, catalog, rules={}) {
         for(let k=path.k;k<=Math.min(ordered.length,path.k+8);k++){
           if(path.a+a===adults&&k!==ordered.length)continue;
           for(const o of choices(a,path.k,k)){
+            // Check before pruning so impossible options cannot displace valid ones.
+            if (path.rooms.filter(r => r.slug === o.slug).length >= o.units) continue;
             const total=(path.a+a)+"/"+k;
             const candidate={rooms:[...path.rooms,o],a:path.a+a,k,cents:path.cents+o.cents,
               penalty:path.penalty+Number(wanted.size>0&&!wanted.has(o.slug)),extra:path.extra+o.extra};
@@ -105,7 +112,7 @@ export function planParty(stay, catalog, rules={}) {
     }
   }
   return {plans:[best,alternative].filter(Boolean),people,length,dated,arrival,departure,
-    children:ages.length,fees,petCost,web:days.some(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end),unmatched:best.penalty>0};
+    children:ages.length,fees,pets,petCost,web:days.some(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end),unmatched:best.penalty>0};
 }
 
 const copy={
@@ -134,7 +141,7 @@ export function describeParty(plan,lang="es"){
       const breakdown=[...counts].map(([n,k])=>k+" × S/ "+n).join(" + ");
       return r.name+" ("+labels[4]+": "+r.adults+(r.ages.length?", "+labels[5]+": "+r.ages.join(", "):"")+(r.parentsShare?" · "+parents: "")+(r.shared?" · "+labels[2]+" × "+r.shared:"")+", "+w[7]+": "+r.beds+") · "+breakdown;
     });
-    for(const [idx,fee] of [plan.fees,plan.petCost].entries())if(fee)parts.push(labels[idx]+" · "+(plan.length||1)+" × S/ "+fee);
+    for(const [idx,fee] of [plan.fees,plan.petCost].entries())if(fee)parts.push(labels[idx]+(idx===1?" × "+plan.pets:"")+" · "+(plan.length||1)+" × S/ "+fee);
     const condition=conditional?({
       es:"Solo si aceptan compartir cama con los menores de 5 años",
       en:"Only if you agree to share a bed with children under 5",
@@ -149,7 +156,9 @@ export function describeParty(plan,lang="es"){
 
 // Recreate a single adult-only estimate from trusted catalog data. Any change
 // in price or ambiguity falls back to full interpretation of the conversation.
-export function partyFollowUp(message, history, catalog, lang="es"){
+// Reconstruct only a single, unambiguous adult quote from our own last
+// turn. Never trust an amount or an edited copy supplied by a guest.
+export function partyRevision(message, history, catalog, lang="es"){
   if(lang!=="es")return null;
   const last=history.at(-1);
   if((last?.author??last?.role)!=="assistant")return null;
@@ -157,20 +166,27 @@ export function partyFollowUp(message, history, catalog, lang="es"){
   const previous=String(last.content||"").replace(/^Sí, así es 😊\n/,"");
   const match=previous.match(/^Opciones de alojamiento · personas: (\d+) · (\d\d\/\d\d\/\d{4}) – (\d\d\/\d\d\/\d{4})\n\n1\. (.+?) \(adultos: (\d+), camas:/);
   if(!match||match[1]!==match[5])return null;
-  const ref=REFERENCE_RATES.find(r=>r.name===match[4]);
+  const ref=catalog.find(r=>(r.name || REFERENCE_RATES.find(x=>x.slug===r.slug)?.name)===match[4]);
   if(!ref)return null;
   const [arrival,departure]=match.slice(2,4).map(v=>v.split("/").reverse().join("-"));
   const facts={adults:Number(match[1]),ages:[],arrival,departure,requested:[ref.slug],roomCount:1};
   const plan=planParty(facts,catalog);
-  if(plan.plans?.length!==1||describeParty(plan)!==previous)return null;
+  if(plan.plans?.length!==1)return null;
+  const exact=describeParty(plan);
+  if(previous!==exact && previous!==withAssistantEmoji(exact))return null;
   const text=message.normalize("NFD").replace(/[\u0300-\u036f¿?¡!]/g,"").toLowerCase().trim();
   const amount=text.match(/^(?:(?:o\s*sea|entonces|en total|serian?|sale|son|total)\s+)*(?:s\/\s*)?(\d{2,6})(?:[.,]00)?(?: soles)?(?: en total)?[.]?$/);
-  if(amount)return (Number(amount[1])*100===plan.plans[0].cents?prefix:"")+previous;
+  if(amount)return {stay:facts,prefix:Number(amount[1])*100===plan.plans[0].cents?prefix:""};
   const change=text.match(/^(?:y |mejor |si fueran |por |para )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?( mas)?$/);
   if(!change)return null;
   const n=Number(change[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(change[1]);
   if(n<1)return null;
-  return describeParty(planParty({...facts,departure:iso(Date.parse(change[2]?departure:arrival)+n*day)},catalog));
+  return {stay:{...facts,departure:iso(Date.parse(change[2]?departure:arrival)+n*day)},prefix:""};
+}
+
+export function partyFollowUp(message, history, catalog, lang="es"){
+  const revision=partyRevision(message,history,catalog,lang);
+  return revision ? revision.prefix+describeParty(planParty(revision.stay,catalog),lang) : null;
 }
 
 // Narrow, self-contained Spanish price questions can be solved even during

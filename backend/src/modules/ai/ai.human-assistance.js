@@ -7,7 +7,7 @@ export const HUMAN_ASSISTANCE_OFFER =
   "Claro 😊. Si prefieres atención humana, puedo avisar a un asesor para que continúe contigo por aquí. ¿Deseas que te contacte?";
 
 export const HUMAN_ASSISTANCE_REPLY =
-  "¡Listo! 😊 Ya registré tu solicitud.\n\nPuedes dejar tu consulta aquí mismo o contarnos qué problema tuviste. En unos minutos, un asesor de Casa Huéspedes Pimentel te responderá personalmente por este chat.\n\nSi prefieres una atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
+  "¡Listo! 😊 Ya registré tu solicitud.\n\nPuedes dejar tu consulta aquí mismo o contarnos qué problema tuviste. Un asesor de Casa Huéspedes Pimentel te responderá personalmente por este chat.\n\nSi prefieres una atención más rápida, puedes llamar al número oficial del hospedaje: " + HUMAN_ATTENTION_PHONE + ".";
 
 function normalize(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -21,6 +21,7 @@ export function isHumanAssistanceRequest(message) {
       && !/\bno (?:quiero|necesito) (?:la |una )?(?:ia|bot|asistente virtual)\b/.test(text)) return false;
   if (/^no (?:quiero|necesito|deseo|busco)\s+(?:(?:hablar con|contactar a)\s+)?(?:(?:un|una|el|la|al)\s+)?(?:humano|asesor|persona|recepcionista)\b/.test(text)) return false;
   if (/\b(?:no (?:me )?(?:pases|derives|comuniques)|no (?:hace falta|es necesario)|no human (?:help|support)|pas de conseiller)\b/.test(text)) return false;
+  if (/^(?:mejor |prefiero )?con (?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcionista)(?: por favor| porfa)?$/.test(text)) return true;
   return [
     /\b(?:pasame|comunicame|derivame|transfiereme)\s+(?:a |con )?(?:un |una |la |el )?(?:persona|humano|asesora?|recepcion|agente)\b/,
     /\b(?:hablar|comunicar(?:me)?|contactar(?:me)?|llamar)\b.{0,40}\b(?:persona|personal|alguien|humano|asesor[a]?|agente|recepcion(?:ista)?|administrador|dueno|pepe)\b/,
@@ -65,7 +66,7 @@ export function isConversationPresenceCheck(message) {
 // Booking/availability is a choice, not consent to contact a human.
 // The exact offer is persisted as an assistant turn by the Meta outbox.
 const reservationChoices = {
-  es: "¡Con gusto! 😊 Para consultar disponibilidad y realizar tu reserva, puedo ponerte en contacto con un asesor personal de Casa Huéspedes Pimentel.\n\nSi todavía estás planificando tu estadía, puedo ayudarte por aquí con precios, fotos, habitaciones, recomendaciones y servicios.\n\n¿Cómo prefieres continuar?\n1. Seguir con el asistente virtual.\n2. Hablar con un asesor personal.",
+  es: "¡Con gusto! 😊 Solo recepción puede verificar la disponibilidad y gestionar tu reserva. Puedo ponerte en contacto con un asesor personal de Casa Huéspedes Pimentel.\n\nSi todavía estás planificando tu estadía, puedo ayudarte por aquí con precios, fotos, habitaciones, recomendaciones y servicios.\n\n¿Cómo prefieres continuar?\n1. Seguir con el asistente virtual.\n2. Hablar con un asesor personal.",
   en: "Of course! 😊 To check availability and make a reservation, I can put you in touch with a personal advisor from Casa Huéspedes Pimentel.\n\nIf you are still planning your stay, I can help here with prices, photos, rooms, recommendations and services.\n\nHow would you prefer to continue?\n1. Continue with the virtual assistant.\n2. Speak with a personal advisor.",
   pt: "Com prazer! 😊 Para consultar disponibilidade e fazer sua reserva, posso colocá-lo em contato com um atendente da Casa Huéspedes Pimentel.\n\nSe ainda está planejando sua estadia, posso ajudar por aqui com preços, fotos, quartos, recomendações e serviços.\n\nComo prefere continuar?\n1. Continuar com o assistente virtual.\n2. Falar com um atendente.",
   fr: "Avec plaisir ! 😊 Pour vérifier la disponibilité et réserver, je peux vous mettre en contact avec un conseiller de Casa Huéspedes Pimentel.\n\nSi vous préparez encore votre séjour, je peux vous aider ici avec les tarifs, les photos, les chambres, les recommandations et les services.\n\nComment souhaitez-vous continuer ?\n1. Continuer avec l’assistant virtuel.\n2. Parler à un conseiller."
@@ -83,6 +84,10 @@ export function isReservationContactRequest(message) {
   if (!t || t.length>320 || /\b(?:no (?:quiero|deseo|necesito)|sin reservar|solo (?:consulto|quiero informacion)|dont want|do not want|nao quero|ne veux pas|vuelos?|pasajes?|restaurantes?|mesas?|taxis?|citas?|entradas?|tesis|tareas?|programacion)\b/.test(t)) return false;
   // Answer ordinary or compound price/service questions through the advisor.
   if (/\b(?:precio[s]?|tarifa[s]?|cuanto|costo[s]?|fotos?|desayuno|mascotas?|servicios?|prices?|rates?|how much|combien|tarifs?|quanto|precos?)\b/.test(t)) return false;
+  const question=t.replace(/^(?:hola |buen[ao]s (?:dias|tardes|noches) )+/, "")
+    .replace(/^(?:me podrias? decir si |quisiera saber si |quiero saber si )/, "");
+  if (/\b(?:hay espacio|queda(?:n)? (?:una? |alguna? )?(?:dobles?|triples?|matrimoniales?|habitaciones?|cuartos?|cupos?)|(?:habitaciones?|cuartos?|dobles?|triples?|matrimoniales?) libres?|(?:me )?(?:separas|apartas|guardas|reservas)|separame|apartame|guardame|reservame|puedes? (?:guardarme|reservarme|apartarme|separarme))\b/.test(question)) return true;
+  if (/^(?:quiero disponibilidad|(?:hay|tienes?|tienen|tendras?|tendran) (?:disponibilidad|(?:alguna |una )?(?:habitacion(?:es)?|cuartos?)\b.*\b(?:disponibles?|hoy|manana|para|el dia|del|esta noche)))\b/.test(question)) return true;
   return /^(?:hola )?(?:quiero|quisiera|deseo|necesito|puedo|podemos|me gustaria|vamos a)\s+(?:reservar|hacer (?:una |la )?reserva|separar|bloquear|consultar (?:la )?disponibilidad|saber si (?:hay|tienen) (?:disponibilidad|habitaciones?|cuartos?))\b/.test(t)
     || /^(?:como (?:puedo |podemos |hago para )?(?:reservar|hacer una reserva)|(?:tienen|hay|tendran|quisiera saber si (?:tienen|hay)) (?:disponibilidad|(?:alguna |una |la )?(?:habitaciones?|cuartos?|doble|triple|matrimonial|familiar)\b.*\b(?:disponib\w*|hoy|manana|para|fecha|noche))|consultar disponibilidad|disponibilidad|reservar|hacer una reserva)\b/.test(t)
     || /^(?:i (?:want|would like|need) to (?:book|reserve|check availability)|can i book|how (?:can|do) i book|do you have (?:a |any )?rooms? available|is (?:a |the )?room available)\b/.test(t)

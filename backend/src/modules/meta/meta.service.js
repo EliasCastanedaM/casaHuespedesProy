@@ -1,3 +1,5 @@
+import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
+import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
 import {guestLanguage, localized, variants} from "../ai/guest-language.js";
 import { interestTurn, addInterestInvitation } from "../availabilityInterest/interest.service.js";
@@ -306,8 +308,30 @@ export function verifyMetaSignature(signatureHeader, rawBody) {
   );
 }
 
+// Screen both direct requests and replies to the reservation menu before
+// queuing an advisor notification. Keep the original text for the actual answer.
+function advisorIntentText(message) {
+  const text = String(message ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .toLowerCase().replace(/\s+/g," ").trim();
+  // A question about staff or the process is not consent to be contacted.
+  if (/\bno (?:me (?:contacten?|contactes|llamen?|llames|escriban?|escribas|pasen?|pases|comuniques|derives)|(?:quiero|deseo|necesito) que me (?:contacten|llamen|escriban|pasen|comuniquen))\b/.test(text)) return "";
+  if (/\b(?:no (?:me gustaria|quisiera|quiero|deseo|necesito|prefiero) (?:que me |hablar|contactar|ser |un asesor)|prefiero (?:seguir|continuar) contigo|no me (?:transfieran|transfieras|deriven|comuniquen))\b/.test(text)) return "";
+  if (/\b(?:cuanto (?:tarda|demora|cuesta)|es gratis|tiene costo|si (?:necesito|quisiera|quiero) hablar|como (?:lo solicito|se solicita))\b/.test(text)) return "";
+  if (/\b(?:(?:que me atienda|pasenme con) (?:una? )?(?:persona|asesora?|humano)|(?:quiero|quisiera|necesito|deseo) que me (?:contacten?|llamen?|escriban?) (?:de |desde )?recepcion)\b(?! virtual)/.test(text)) return "pasame con un asesor";
+  const transfer = /\b(?:me (?:puedes?|podrias?) (?:pasar|comunicar|derivar|transferir)|(?:puedes?|podrias?) (?:pasarme|comunicarme|derivarme|transferirme)|me (?:pasas|comunicas|derivas|transfieres)|pasame|comunicame|derivame|transfiereme) (?:con |a )?(?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcion(?:ista)?|alguien de recepcion)\b(?! virtual)/;
+  const info = /\b(?:solo (?:consulto|pregunto|preguntaba|queria saber|quiero saber)|(?:horarios?|horas?) (?:de|del|tiene|atiende)|a que hora|es (?:obligatorio|necesario)|(?:tengo|hay) que hablar|(?:hay|tienen|existe) (?:un |una )?(?:asesora?|agente|recepcionista)|como (?:puedo )?(?:hablar|contactar)|(?:puedo|podria) hablar .{0,35}(?:manana|mas tarde))\b/;
+  if (/\bno (?:deseo|quiero|necesito) (?:hablar|contactar|comunicarme) con (?:un |una |el |la )?(?:asesora?|persona|agente|humano)\b(?! virtual)/.test(text)) return "";
+  if (transfer.test(text) && !/\b(?:no|tampoco|sin que) me (?:pases|pasas|comunicas|derivas|transfieres)\b/.test(text)) return "pasame con un asesor";
+  if (info.test(text) && !/\b(?:quiero|deseo|necesito|prefiero) hablar con (?:un |una |el |la )?(?:asesora?|humano|persona)\b/.test(text)) return "";
+  // Keep an independent request for a person, but don't match "hablar"
+  // against a guest count later in a request addressed to the virtual agent.
+  return text.replace(/\b(?:hablar|comunicarme) con (?:el |la |un |una )?(?:asesora?|asistente|agente) virtual\b/g,"asistente virtual")
+    .replace(/\b(?:asesora?|agente) virtual\b/g,"asistente virtual")
+    .replace(/\bno (quiero|necesito) (?:el |la |un |una )?asistente virtual\b/g,"no $1 ia");
+}
+
 export function isHumanHandoffRequest(text) {
-  return isHumanAssistanceRequest(text);
+  return isHumanAssistanceRequest(advisorIntentText(text));
 }
 
 export async function getHumanAssistanceContext(channel, externalUserId, db = pool) {
@@ -625,10 +649,15 @@ export async function getConversationDashboard(db = pool) {
             COUNT(*) FILTER (
               WHERE c.resolved_at IS NULL
                 AND m.direction = 'incoming' AND m.status IN ('received', 'failed')
-            )::int AS unanswered
+            )::int AS unanswered,
+            COUNT(*) FILTER (WHERE c.resolved_at IS NULL AND m.direction='incoming'
+              AND m.status IN ('received','failed')
+              AND COALESCE(m.meta_timestamp,m.created_at) < NOW() - INTERVAL '2 hours')::int AS overdue,
+            COUNT(*) FILTER (WHERE c.resolved_at IS NULL AND m.direction='outgoing'
+              AND m.status='failed')::int AS failed
      FROM meta_conversations c
      LEFT JOIN LATERAL (
-       SELECT direction, status
+       SELECT direction, status, meta_timestamp, created_at
        FROM meta_messages
        WHERE channel = c.channel AND external_user_id = c.external_user_id
        ORDER BY COALESCE(meta_timestamp, created_at) DESC, id DESC
@@ -638,23 +667,23 @@ export async function getConversationDashboard(db = pool) {
   );
   const channels = Object.fromEntries(
     ["instagram", "facebook", "whatsapp"].map((channel) => [
-      channel, { total: 0, ai: 0, manual: 0, resolved: 0, unanswered: 0 },
+      channel, { total: 0, ai: 0, manual: 0, resolved: 0, unanswered: 0, overdue: 0, failed: 0 },
     ])
   );
   for (const row of result.rows) {
     if (!channels[row.channel]) continue;
     channels[row.channel] = Object.fromEntries(
-      ["total", "ai", "manual", "resolved", "unanswered"].map((key) => [key, Number(row[key]) || 0])
+      ["total", "ai", "manual", "resolved", "unanswered", "overdue", "failed"].map((key) => [key, Number(row[key]) || 0])
     );
   }
   const sum = (field) => Object.values(channels).reduce((value, channel) => value + channel[field], 0);
   return { total: sum("total"), ai: sum("ai"), manual: sum("manual"),
-    resolved: sum("resolved"), unanswered: sum("unanswered"), channels };
+    resolved: sum("resolved"), unanswered: sum("unanswered"), overdue: sum("overdue"), failed: sum("failed"), channels };
 }
 
 export async function listConversations(db = pool, options = {}) {
   const allowedChannels = new Set(["instagram", "facebook", "whatsapp"]);
-  const allowedStatuses = new Set(["all", "ai", "manual", "resolved", "unanswered"]);
+  const allowedStatuses = new Set(["all", "ai", "manual", "resolved", "unanswered", "overdue", "failed"]);
   const channel = allowedChannels.has(options.channel) ? options.channel : null;
   const status = allowedStatuses.has(options.status) ? options.status : "all";
   const search = String(options.search || "").trim().slice(0, 100);
@@ -688,6 +717,10 @@ export async function listConversations(db = pool, options = {}) {
          OR ($3 = 'ai' AND NOT c.handoff_active AND c.resolved_at IS NULL)
          OR ($3 = 'manual' AND c.handoff_active AND c.resolved_at IS NULL)
          OR ($3 = 'resolved' AND c.resolved_at IS NOT NULL)
+         OR ($3 = 'failed' AND c.resolved_at IS NULL AND m.direction='outgoing' AND m.status='failed')
+         OR ($3 = 'overdue' AND c.resolved_at IS NULL AND m.direction='incoming'
+           AND m.status IN ('received','failed')
+           AND COALESCE(m.meta_timestamp,m.created_at) < NOW() - INTERVAL '2 hours')
          OR ($3 = 'unanswered' AND c.resolved_at IS NULL
            AND m.direction = 'incoming' AND m.status IN ('received', 'failed'))
        )
@@ -1812,11 +1845,36 @@ export async function processMetaMessage(message, overrides = {}) {
         )).rows.reverse() : null;
     const lang = consultationEnabled() ? guestLanguage(message.text,recent||[]) : "es";
     const guestMessage = {...message,lang};
+    // All handoffs use the same durable outbox keyed by the inbound message.
+    const requestAdvisor = async (reply,reason="guest_request") => {
+      if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
+        await dependencies.complete(message);
+        return {status:"handoff_active"};
+      }
+      await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
+      await dependencies.setHandoff(message.channel, message.externalUserId, true);
+      confirmingHumanRequest = true;
+      const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
+      await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
+      await dependencies.complete(message);
+      return {status:"handoff_requested",reason};
+    };
+    let policies;
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
-      const choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
-      const direct = choice === "human" || (choice === null && isHumanHandoffRequest(message.text));
-      if (consultationEnabled() && !direct && (choice || isReservationContactRequest(message.text))) {
+      const intent = advisorIntentText(message.text);
+      const choice = reservationChoiceAction(intent,choiceHistory || [],lang);
+      const direct = choice === "human" || (choice === null && isHumanAssistanceRequest(intent));
+      // Check explicit special stays even when the guest also requests staff.
+      if (consultationEnabled() && (!choice || direct) && !isOpeningGreetingOnly(message.text)) {
+        const readPolicies = overrides.loadPolicies ?? (mockedPersistence ? async()=>({}) : getHotelGuestPolicyRulesService);
+        policies = await readPolicies(dependencies.db);
+        if (explicitExcess(message.text,approvedLimits(policies))) {
+          return await requestAdvisor(specialStay(lang).reply,"special_stay");
+        }
+      }
+      if (direct) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
+      if (consultationEnabled() && (choice || isReservationContactRequest(message.text))) {
         if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
           await dependencies.complete(message);
           return {status:"handoff_active"};
@@ -1829,29 +1887,19 @@ export async function processMetaMessage(message, overrides = {}) {
       }
       const yes = isHumanContactConfirmation(message.text);
       const no = isContinueWithAiConfirmation(message.text);
-      const pending = !direct && (yes || no) &&
+      const pending = (yes || no) &&
         (await dependencies.humanAssistanceContext(message.channel, message.externalUserId)).awaitingConfirmation;
-      if (direct || pending) {
-        const handoff = direct || yes;
+      if (pending) {
+        if (yes) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
         if (await dependencies.getHandoff(message.channel, message.externalUserId)) {
           await dependencies.complete(message);
           return { status: "handoff_active" };
         }
-        if (handoff) {
-          // Persist before pausing AI so a database failure can retry this inbound turn.
-          if (!mockedPersistence && await dependencies.getHandoff()) {
-            await dependencies.complete(message);
-            return {status:"handoff_active"};
-          }
-          await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
-          await dependencies.setHandoff(message.channel, message.externalUserId, true);
-          confirmingHumanRequest = true;
-        }
-        const reply = handoff ? localized(lang,"human",HUMAN_ASSISTANCE_REPLY) : localized(lang,"presence",SPECIFIC_INQUIRY_REPLY);
+        const reply = localized(lang,"presence",SPECIFIC_INQUIRY_REPLY);
         const outgoing = await dependencies.createOutgoing(message, reply, "assistant", incomingId);
         await deliverPersistedOutgoing(message, outgoing, dependencies, "assistant");
         await dependencies.complete(message);
-        return { status: handoff ? "handoff_requested" : "replied" };
+        return { status: "replied" };
       }
     }
 
@@ -1928,6 +1976,7 @@ export async function processMetaMessage(message, overrides = {}) {
         message: message.text,
         history,
       }, {
+        policies,
         onProcessing: async (text) => {
           if (await dependencies.getHandoff(message.channel, message.externalUserId)) return;
           const outgoing = await dependencies.findProcessing(incomingId) ||
@@ -1936,6 +1985,7 @@ export async function processMetaMessage(message, overrides = {}) {
           welcomeSentWithProcessing = firstMessage;
         },
       });
+      if (result.mode === "special_stay") return await requestAdvisor(result.reply,"special_stay");
       brochureEligible = result.mode === "consultation_information";
       if (!mockedPersistence && incomingId && result.mode === "consultation_information" && directInterest(message.text)) {
         result.reply = await addInterestInvitation(guestMessage,incomingId,result.reply,dependencies.db);

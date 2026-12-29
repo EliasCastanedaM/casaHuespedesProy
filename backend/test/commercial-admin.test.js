@@ -210,3 +210,18 @@ test("solo cuentas admin pueden aprobar; staff recibe 403",()=>{
   assert.equal(run("admin").didNext,true);
   assert.equal(run(undefined).didNext,false);
 });
+
+test("límites de derivación opcionales e independientes del mínimo para grupos",async()=>{
+  const changes={max_regular_guests:9,max_regular_nights:0};
+  assert.deepEqual(validateRuleChanges("grupos_8",changes),changes);
+  for (const value of [-1,1.5,"6",null]) {
+    assert.throws(()=>validateRuleChanges("grupos_8",{max_regular_nights:value}));
+  }
+  const db={query:async(sql,params)=>{
+    if(sql.includes("SELECT code"))return {rows:[{config:{min_total_guests:8},updated_at:ruleDate}]};
+    assert.match(sql,/INSERT INTO public.hotel_rule_proposals/);
+    assert.deepEqual(JSON.parse(params[1]),{min_total_guests:8,...changes});
+    return {rows:[{status:"pending"}]};
+  }};
+  assert.equal((await proposeRule("grupos_8",{changes},admin,db)).status,"pending");
+});

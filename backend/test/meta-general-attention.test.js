@@ -39,13 +39,10 @@ test("manual applies to all channels in one transaction without touching resolut
   assert.equal(calls[5].sql, "RELEASE");
 });
 
-test("AI releases unapproved handoff context, preserving approved reservations", async () => {
-  const { db, calls } = fixture();
-  const result = await setGeneralAttention("ai", db);
-  assert.equal(result.mode, "ai");
-  assert.deepEqual(calls[2].args, [false]);
-  assert.match(calls[4].sql, /NOT \(a.booking_context->'whatsapp_mvp' \? 'staff_confirmation'\)/);
-  assert.equal(calls[5].sql, "COMMIT");
+test("even an internal caller cannot enable AI globally",async()=>{
+  const {db,calls}=fixture();
+  await assert.rejects(setGeneralAttention("ai",db),{statusCode:409});
+  assert.deepEqual(calls,[]);
 });
 
 test("failure rolls back settings and conversations", async () => {
@@ -57,4 +54,23 @@ test("failure rolls back settings and conversations", async () => {
 
 test("reject invalid mode before opening transaction", async () => {
   await assert.rejects(setGeneralAttention("invalid", {}), { statusCode: 400 });
+});
+
+import {pool} from "../src/config/db.js";
+import {updateHandoffController} from "../src/modules/meta/meta.controller.js";
+
+test("el cambio individual registra el operador autenticado sin incluir el contacto",async t=>{
+  const logs=[];
+  t.mock.method(console,"info",line=>logs.push(JSON.parse(line)));
+  t.mock.method(pool,"query",async()=>({rows:[{updated_at:"2026-12-28T12:00:00Z"}]}));
+  const request={params:{channel:"whatsapp",externalUserId:"private-guest"},user:{id:7},
+    body:{active:false,operatorId:123}};
+  for (const active of [false,true]){
+    await updateHandoffController({...request,body:{...request.body,active}},
+      {json:payload=>assert.equal(payload.success,true)},error=>{throw error;});
+  }
+  assert.deepEqual(logs.map(x=>x.mode),["ai","manual"]);
+  assert.ok(logs.every(x=>x.operatorId===7 && x.reason==="panel_switch" && x.changedAt));
+  assert.equal(logs[0].senderTag,logs[1].senderTag);
+  assert.ok(!JSON.stringify(logs).includes("private-guest"));
 });

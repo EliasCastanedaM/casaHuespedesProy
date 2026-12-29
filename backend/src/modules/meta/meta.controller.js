@@ -36,6 +36,15 @@ function auditMeta(event, details = {}, level = "info") {
   console[level](JSON.stringify({ component: "meta_webhook", event, ...details }));
 }
 
+// Same pseudonymous conversation key as messageAudit. Never log contact data or text.
+function auditAttention(req, mode, reason, conversation, updatedAt) {
+  auditMeta("attention_mode", {
+    mode, reason, operatorId:req.user.id, changedAt:updatedAt || new Date().toISOString(),
+    ...(conversation ? {channel:conversation.channel,
+      senderTag:privateTag(conversation.externalUserId)} : {scope:"all"})
+  });
+}
+
 function privateTag(value) {
   const normalized = String(value || "");
   if (!normalized) return null;
@@ -108,12 +117,12 @@ async function processInBackground(message) {
       const result = await processMetaMessage(message, {
         sendReply: sendInstagramMetaReply,
       });
-      auditMeta("processing_finished", { ...messageAudit(message), result: result.status });
+      auditMeta("processing_finished", { ...messageAudit(message), result: result.status, reason:result.reason });
       return;
     }
 
     const result = await processMetaMessage(message);
-    auditMeta("processing_finished", { ...messageAudit(message), result: result.status });
+    auditMeta("processing_finished", { ...messageAudit(message), result: result.status, reason:result.reason });
   } catch (error) {
     auditMeta("processing_failed", {
       ...messageAudit(message),
@@ -347,6 +356,7 @@ export async function sendManualMessageController(req, res, next) {
             conversation.externalUserId,
             message
           );
+    auditAttention(req, "manual", "operator_reply", conversation);
 
     return res.status(201).json({ success: true, data: saved });
   } catch (error) {
@@ -380,6 +390,7 @@ export async function confirmGlobalReservationController(req, res, next) {
 
     // Operator confirmation is a staff action. Leave this conversation manual.
     await setHandoffState(conversation.channel, conversation.externalUserId, true);
+    auditAttention(req, "manual", "operator_confirmation", conversation);
     try {
       const saved = await sendAssistantMetaMessage(
         conversation.channel,
@@ -421,6 +432,7 @@ export async function updateHandoffController(req, res, next) {
       conversationParamsValue.externalUserId,
       active
     );
+    auditAttention(req, active ? "manual" : "ai", "panel_switch", conversationParamsValue, conversation.updated_at);
 
     return res.json({ success: true, data: conversation });
   } catch (error) {
@@ -443,6 +455,8 @@ export async function setGeneralAttentionController(req, res, next) {
     if (!["manual", "ai"].includes(mode)) {
       return res.status(400).json({ success: false, message: "El modo debe ser manual o ai." });
     }
-    return res.json({ success: true, data: await setGeneralAttention(mode) });
+    const result = await setGeneralAttention(mode);
+    auditAttention(req, mode, "panel_bulk_pause", null, result.updated_at);
+    return res.json({ success: true, data: result });
   } catch (error) { next(error); }
 }

@@ -29,7 +29,7 @@ export function offerForAnswer(message,reply){
 }
 export function invitation(message){
  const rooms=roomMatches(message);
- const details=rooms.length===1?rooms[0].name+": S/ "+rooms[0].night+" por noche, tarifa referencial ("+rooms[0].capacity+").\n\n":"";
+ const details=rooms.length===1?rooms[0].name+".\n\n":"";
  return details+(rooms.length===1?INVITE:INVITE_OPTIONS);
 }
 // Store literal guest phrases, not inferred calendar dates or unsupported ages.
@@ -42,7 +42,7 @@ export function extractFacts(messages){
   if(!t||consent(t)||decline(t))continue;
   const room=/[¿?]|\b(?:comparar|diferencias?|precio|tarifa|compare|difference)\b/.test(n)?[]:roomMatches(t);
   if(/\b(?:sin preferencia|no preference|sem preferencia|sans preference|cualquier habitacion|cualquiera|aun no he elegido|aun no decido)\b/.test(n)){facts.room_name="Sin preferencia (por definir)";facts.reference_rate=null;}
-  else if(room.length===1){facts.room_name=room[0].name;facts.reference_rate=room[0].night;}
+  else if(room.length===1){facts.room_name=room[0].name;facts.reference_rate=null;}
   else if(room.length>1){delete facts.room_name;delete facts.reference_rate;}
   const date=t.match(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\s*(?:al|hasta|a|y|to|au|até|[-–])\s*\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/iu)
    ||t.match(/\b(?:del?\s+|du\s+|from\s+)?\d{1,2}\s*(?:al|hasta|a|to|au|até|[-–])\s*\d{1,2}(?:\s+(?:de\s+)?[\p{L}]+)?(?:\s+(?:de\s+)?\d{4})?\b/iu)

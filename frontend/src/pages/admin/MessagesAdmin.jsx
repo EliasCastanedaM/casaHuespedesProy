@@ -25,10 +25,12 @@ const STATUS_OPTIONS = [
   { id: "ai", label: "IA" },
   { id: "manual", label: "Manual" },
   { id: "unanswered", label: "Por responder" },
+  { id: "overdue", label: "Más de 2 h" },
+  { id: "failed", label: "Envío fallido" },
   { id: "resolved", label: "Resueltas" },
 ];
 const PAGE_SIZE = 50;
-const EMPTY_COUNTS = { total: 0, ai: 0, manual: 0, unanswered: 0, resolved: 0 };
+const EMPTY_COUNTS = { total: 0, ai: 0, manual: 0, unanswered: 0, overdue: 0, failed: 0, resolved: 0 };
 const INITIAL_DASHBOARD = {
   ...EMPTY_COUNTS,
   channels: { instagram: { ...EMPTY_COUNTS }, facebook: { ...EMPTY_COUNTS }, whatsapp: { ...EMPTY_COUNTS } },
@@ -571,6 +573,12 @@ export default function MessagesAdmin() {
             <div className="border-b border-[#ded4c4] bg-[#fbf6ec] p-4">
               <h2 className="font-serif text-lg font-bold">{channel === "all" ? "Todas las conversaciones" : "Conversaciones de " + channelLabel}</h2>
               <p className="mt-1 text-xs text-[#63747a]">{platformCounts.total} conversaciones registradas</p>
+              {platformCounts.failed > 0 && (
+                <button type="button" onClick={() => setStatusFilter("failed")}
+                  className="mt-2 flex items-center gap-2 rounded-md bg-red-50 p-2 text-left text-xs font-bold text-red-800">
+                  <CircleAlert size={16} /> Revisar chats con último envío fallido ({platformCounts.failed})
+                </button>
+              )}
               <div className="relative mt-4">
                 <Search size={16} className="absolute left-3 top-2.5 text-[#73818a]" aria-hidden="true" />
                 <input value={search} onChange={(event) => setSearch(event.target.value)}
@@ -591,7 +599,7 @@ export default function MessagesAdmin() {
                 })}
               </div>
               <p className="mt-2 text-[11px] text-[#879195]">
-                {platformCounts.unanswered} por responder · {platformCounts.resolved} resueltas
+                {platformCounts.unanswered} por responder · {platformCounts.overdue ?? 0} con más de 2 h · {platformCounts.resolved} resueltas
               </p>
             </div>
 
@@ -615,6 +623,8 @@ export default function MessagesAdmin() {
                       <p className="mt-1 text-[11px] font-bold uppercase tracking-wide text-[#a77735]">
                         {CHANNELS.find((item) => item.id === conversation.channel)?.label || conversation.channel}
                         {awaitingReply(conversation) ? " · Por responder" : ""}
+                        {conversation.last_direction === "outgoing" && conversation.last_status === "failed" &&
+                          <span className="text-red-800"> · Envío fallido</span>}
                       </p>
                       <p className="mt-2 truncate text-xs text-[#66747a]">{conversation.last_message || "Sin mensajes"}</p>
                       <p className="mt-2 text-[11px] text-[#8d9899]">{formatDate(conversation.last_message_at)}</p>

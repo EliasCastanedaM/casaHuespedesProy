@@ -1,8 +1,11 @@
-import {planParty,describeParty,partyFollowUp,explicitFamilyStay} from "./ai.party.js";
+import {quoteChoice} from "./ai.consultation-revision.js";
+import {consultationText} from "./ai.consultation-output.js";
+import {approvedLimits, exceedsLimit, explicitExcess, explicitRange, pastArrivalQuestion, specialStay} from "./ai.special-stay.js";
+import {planParty,describeParty,partyRevision,explicitFamilyStay} from "./ai.party.js";
 import {amountFollowUp, stayEstimate} from "./ai.stay-estimate.js";
 import {isOpeningGreetingOnly} from "./ai.pricing.js";
 import {guestLanguage, localized} from "./guest-language.js";
-import { consultationEnabled, REFERENCE_RATES, referenceRateReply, seaViewReferenceReply, seaViewInquiry, officialHotelLinks, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
+import { consultationEnabled, catalogRates, referenceRateReply, seaViewReferenceReply, seaViewInquiry, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
 import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
@@ -911,7 +914,7 @@ async function createFirstResponse(
 
 // Consultation mode has its own read-only path and never reads or writes a
 // reservation draft, even if a historical chat had a pending staff approval.
-export async function generateConsultationReply({channel,externalUserId,message,history=[]}, {
+export async function generateConsultationReply({channel,externalUserId,message,history=[],now=new Date()}, {
   loadCatalog=getReservationRoomCategoriesService, loadPolicies=getHotelGuestPolicyRulesService,
   loadServices=getPublicHotelServicesService,
   respond=(request,meta)=>trackedResponse(getClient(),request,meta)
@@ -919,21 +922,45 @@ export async function generateConsultationReply({channel,externalUserId,message,
   const recent=history.length?history:await loadStoredHistory(channel,externalUserId,message,{recentOnly:true});
   const lang=guestLanguage(message,recent);
   if(isOpeningGreetingOnly(message)) return {reply:localized(lang,"welcome",CONSULTATION_WELCOME),responseId:null,deterministic:true,mode:"consultation_information"};
+  // Load once, including adult-only and category-only requests. No quote if rules cannot be read.
+  const policies = await loadPolicies().catch(() => null);
+  if (!policies) return manualConsultation(localized(lang,"error", "No puedo validar las condiciones. Un asesor puede ayudarte por aquí."));
+  const limits = approvedLimits(policies);
+  if (explicitExcess(message,limits)) return specialStay(lang);
+  const todayLima=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Lima"}).format(now);
+  const reviewStay=stay=>{
+    if (exceedsLimit(stay,limits)) return specialStay(lang);
+    const reply=pastArrivalQuestion(stay?.arrival,todayLima,lang);
+    return reply ? {reply,mode:"consultation_information",responseId:null,deterministic:true} : null;
+  };
   const catalog=await loadCatalog().catch(error=>{
     console.warn("Catálogo informativo no disponible",diagnosticCode(error));
     return [];
   });
-  const rates=catalog.filter(c=>c.price_per_night>0 && REFERENCE_RATES.some(r=>r.slug===c.slug))
-    .map(c=>({slug:c.slug,name:c.name,night:c.price_per_night,capacity:c.capacity+" personas"}));
+  const rates=catalogRates(catalog);
   const explicit=lang==="es" && explicitFamilyStay(message);
   if(explicit && catalog.length && !recent.some(m=>(m.author==="client"||m.role==="user")&&!isOpeningGreetingOnly(m.content))){
-    const rules=explicit.ages.length?await loadPolicies().catch(()=>({})):{};
-    const plan=planParty(explicit,catalog,rules);
+    const review=reviewStay(explicit);
+    if(review)return review;
+    const plan=planParty(explicit,catalog,policies);
     return {reply:describeParty(plan,lang),estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
   }
-  const verified=partyFollowUp(message,recent,catalog,lang) || amountFollowUp(message,recent,lang,rates);
+  const revision=partyRevision(message,recent,catalog,lang);
+  if(revision){
+    const review=reviewStay(revision.stay);
+    if(review)return review;
+    const plan=planParty(revision.stay,catalog,policies);
+    return {reply:revision.prefix+describeParty(plan,lang),estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
+  }
+  const choice=quoteChoice({message,history:recent,lang,today:todayLima,catalog,rates,policies});
+  if(choice)return choice;
+  // Legacy undated summaries cannot establish the whole party.
+  const verified = !limits.maxGuests && !limits.maxNights &&
+    amountFollowUp(message,recent,lang,rates,todayLima);
   if(verified) return {reply:verified,estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
-  const stayContext=recent.slice(-6).some(m=>/\b(?:noches?|hoy|mañana|del? \d+|\d+ (?:adultos?|personas?)|check.in|check.out)\b/i.test(m.content));
+  const stayContext=((limits.maxNights || limits.maxGuests) &&
+    recent.some(m=>(m.author==="client" || m.role==="user") && !isOpeningGreetingOnly(m.content))) ||
+    recent.slice(-6).some(m=>/\b(?:noches?|hoy|mañana|del? \d+|\d+ (?:adultos?|personas?)|check.in|check.out)\b/i.test(m.content));
   const paymentType=paymentInformationType(message);
   const policyType=policyInformationType(message);
   const scope=await isHotelRelatedMessage(message,{
@@ -946,6 +973,11 @@ export async function generateConsultationReply({channel,externalUserId,message,
     }
   });
   if(!scope) return {reply:localized(lang,"scope",OUT_OF_HOTEL_SCOPE_REPLY),responseId:null,deterministic:true,mode:"outside_hotel_scope"};
+  // A model must not silently roll an explicit past price request into a new year.
+  if (/\b(?:precios?|tarifas?|cu[aá]nto|cuesta|sale|cotiza\w*|cost|price|rates?)\b/i.test(message)) {
+    const reply=pastArrivalQuestion(explicitRange(message).arrival,todayLima,lang);
+    if(reply)return {reply,mode:"consultation_information",responseId:null,deterministic:true};
+  }
   const viewReply=seaViewReferenceReply(message,rates);
   if(viewReply && !stayContext && lang==="es") return viewReply;
   const rateReply=referenceRateReply(message,rates);
@@ -954,18 +986,21 @@ export async function generateConsultationReply({channel,externalUserId,message,
 
   if(/^\s*(?:hola|buenas|buenos dias|buenas tardes|buenas noches|menu|inicio|[1-5])[!¡?.\s]*$/i.test(String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"")) && !/^\s*[1-5]\s*$/.test(message))
     return {reply:CONSULTATION_WELCOME,responseId:null,deterministic:true,mode:"consultation_information"};
-  const official={todayLima:new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Lima"}).format(new Date())};
+  const official={todayLima};
   const read=async(key,fn)=>{try{official[key]=await fn();}catch(error){console.warn("Consulta informativa no disponible:",key,diagnosticCode(error));}};
   const roomFacts=/quarto|chambre|compare|comparar|diferencia|habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
   const resolvedService=resolveServiceMessage(message,recent);
+  if(isRoomMediaInquiry(message) && (roomFacts || /\b(?:fotos?|photos?|pictures?|im[aá]genes?)\b/i.test(message)))
+    official.media=formatRoomDetailsReply(catalog,message,lang);
+  if(isHotelSocialMediaInquiry(message) && !official.media)official.social=globalAssistantSocialLinks();
   if(isHotelLocationInquiry(message)) official.location=formatHotelLocationReply();
   if(seaViewInquiry(message)) await read("sea_view",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),"Familiar 2",lang));
   if(isRoomLocationInquiry(message)) await read("room_location",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),message,lang));
   if(policyType)
-    await read("policy",async()=>formatPolicyInformationReply(message,{rules:await loadPolicies()}));
+    await read("policy",async()=>formatPolicyInformationReply(message,{rules:policies}));
   if(paymentType && !["manual_payment_report","manual_payment_request"].includes(paymentType))
     await read("payment_information",async()=>formatHotelPaymentInfoReply(await getHotelPaymentInfoService(),message));
-  if(roomFacts) await read("rooms",async()=>catalog.map(c=>{
+  if(roomFacts) await read("rooms",async()=>catalog.filter(c=>rates.some(r=>r.slug===c.slug)).map(c=>{
     const r=rates.find(x=>x.slug===c.slug);
     return {name:c.name,beds:c.bed_description,description:guestCategoryDescription(c.description),reference_capacity:r?.capacity,reference_nightly_pen:r?.night};
   }));
@@ -984,26 +1019,27 @@ export async function generateConsultationReply({channel,externalUserId,message,
   try{
     const response=await respond(request,{channel,externalUserId,operation:"assistant_response"});
     const parsed=JSON.parse(response.output_text||"{}");
+    if(!Object.hasOwn(parsed,"stay") || typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
     const stay=parsed.stay;
+    const review=reviewStay(stay);
+    if(review)return review;
     const group=stay && (stay.adults!=null || stay.ages===null || stay.ages?.length || stay.pets || !stay.options?.length);
     let estimate;
-    if(stay&&!catalog.length) throw Error("Missing guest catalog");
+    if(stay&&!rates.length) throw Error("Missing guest catalog");
     if(group){
-      const policies=(stay.ages?.length||stay.pets)?await loadPolicies():{};
       const plan=planParty(stay,catalog,policies);
       estimate=describeParty(plan,lang);
     }else{
       estimate=stayEstimate(stay,lang,rates);
     }
-    if(typeof parsed.reply!=="string"||(!parsed.reply.trim()&&!estimate)||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
-    let reply=officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,""));
+    let reply=consultationText({message,
+      estimate,official,lang,handoff:parsed.handoff});
     if(!official.payment_information && !/\b(?:plin|pago|transferencia|yape)\b/i.test(reply)){
       reply=reply.replace(/(?:\+?51[\s.-]*)?943[\s.-]*030[\s.-]*098\b/g,HUMAN_ATTENTION_PHONE);
     }
     if(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services && !reply.includes(SERVICES_PAGE_URL))
       reply+="\n"+SERVICES_PAGE_URL;
-    if (group && /S\s*\/|\b(?:PEN|soles)\b/i.test(reply) && !serviceInquiry && !paymentType) reply="";
-    if(estimate) reply=[estimate,reply].filter(Boolean).join("\n\n");
+    if(!reply) throw Error("Missing validated response");
     return {reply,...(estimate?{estimated:true}:{}),responseId:null,deterministic:false,mode:parsed.handoff&&!group?"human_review_required":"consultation_information",
       ...(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services?{image_url:SERVICES_IMAGE_URL}:{})};
   }catch(error){
@@ -1018,7 +1054,7 @@ async function generateAiReplyInternal({
   message,
   history = [],
   now = new Date(),
-}, { onProcessing, skipRequestPlanning = false, deferBookingActions = false, interpretedBookingRequest = false, continuingCompositeRequest = false } = {}) {
+}, { onProcessing, policies:optionsPolicies, skipRequestPlanning = false, deferBookingActions = false, interpretedBookingRequest = false, continuingCompositeRequest = false } = {}) {
   // El asesor virtual opera 24/7. isAiServiceTime se conserva como punto
   // único de decisión para mantener compatibilidad con la arquitectura actual.
   if (!isAiServiceTime(now)) {
@@ -1035,7 +1071,8 @@ async function generateAiReplyInternal({
       mode: "conversation_presence" };
   }
 
-  if (consultationEnabled()) return generateConsultationReply({channel,externalUserId,message,history});
+  if (consultationEnabled()) return generateConsultationReply({channel,externalUserId,message,history,now},
+    optionsPolicies ? {loadPolicies:async()=>optionsPolicies} : {});
 
   if(isConversationPause(message)) {
     const current=await loadBookingContext(channel,externalUserId);

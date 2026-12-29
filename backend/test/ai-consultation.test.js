@@ -1,11 +1,16 @@
 import { welcomeLinks, HOTEL_WEBSITE } from "../src/modules/ai/ai.welcome-links.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {CONSULTATION_WELCOME,consultationEnabled,REFERENCE_RATES,referenceRateReply,seaViewReferenceReply,officialHotelLinks,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
-test("consultation mode explicitly enabled and all six rates authoritative",()=>{
+import {CONSULTATION_WELCOME,consultationEnabled,REFERENCE_RATES,referenceRateReply as reference,seaViewReferenceReply as sea,officialHotelLinks,directManualIntent,manualConsultation,consultationPrompt} from "../src/modules/ai/ai.consultation.js";
+// Synthetic fixture deliberately differs from production. No fallback prices in the agent.
+const rates=REFERENCE_RATES.map((r,i)=>({...r,night:[120,140,160,190,240,240][i],active_quantity:2,capacity:"2 personas"}));
+const referenceRateReply=q=>reference(q,rates);
+const seaViewReferenceReply=q=>sea(q,rates);
+test("consultation mode enabled and no hardcoded base rates",()=>{
  assert.equal(consultationEnabled({}),false);
  assert.equal(consultationEnabled({CHP_CONSULTATION_ONLY:"true"}),true);
- assert.deepEqual(REFERENCE_RATES.map(r=>r.night),[120,140,160,190,240,240]);
+ assert.ok(REFERENCE_RATES.every(r=>!("night" in r)));
+ assert.equal(reference("Precio de la doble"),null);
  assert.equal(new Set(REFERENCE_RATES.map(r=>r.slug)).size,6);
 });
 test("reference pricing is direct, not a reservation",()=>{
@@ -67,7 +72,9 @@ test("base pricing distinguishes published seasonal web rates; official links us
  assert.equal(officialHotelLinks("https://casa-huespedes-proy.vercel.app/habitaciones"),"https://www.casahuespedespimentel.com/habitaciones");
 });
 
-import {amountFollowUp,stayEstimate} from "../src/modules/ai/ai.stay-estimate.js";
+const amountFollowUp=(q,h,l)=>follow(q,h,l,rates);
+const stayEstimate=(s,l)=>estimate(s,l,rates);
+import {amountFollowUp as follow,stayEstimate as estimate} from "../src/modules/ai/ai.stay-estimate.js";
 test("estimate uses published nights and corrects a suggested amount",()=>{
  const options=[{slug:"triple",rooms:1}];
  const content=stayEstimate({arrival:"2026-12-26",departure:"2026-12-28",options});
