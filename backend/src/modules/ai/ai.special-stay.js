@@ -73,19 +73,34 @@ export function explicitExcess(message, limits) {
     .replace(/\bcada un[ao]\b/g,"cada familia")
     .replace(/\b(?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>w==="un"||w==="una"?1:words.indexOf(w));
   text=text.replace(/\b(?:mi|nuestro|nuestra) (bebe|hijo|hija)\b/g,"1 $1")
-    .replace(/\b(?:solo )?vamos (?:a ser )?(\d+)(?=[.!?,]*$| personas?\b| adultos?\b)/g,"somos $1")
+    .replace(/\b(?:solo )?(?:vamos|iremos|viajamos|viajaremos|llegaremos|asistiremos|quedamos|quedaremos) (?:a ser )?(\d+)(?=[.!?,]*$| personas?\b| adultos?\b)/g,"somos $1")
     .replace(/\b(\d+) (?:familias|grupos) de (\d+) personas cada (?:familia|grupo)\b/g,(_,groups,size)=>Number(groups)*Number(size)+" personas");
+  // Convert units before resolving corrections. Ages are not guest counts.
+  text=text.replace(/\b(\d+) parejas?\b/g,(_,n)=>2*Number(n)+" adultos")
+    .replace(/\b(\d+) mayores\b(?! de \d)/g,"$1 adultos");
   // Keep hotel facts before a separate request for transport or a restaurant.
   text = text.split(/\s+(?:y |tambien |ademas )(?:tambien )?(?:necesito|quiero|busco|quisiera|deseo) (?:1 |el )?(?:taxi|vuelo|pasaje|restaurante|mesa)\b/)[0];
   // Replace the corrected dimension, not the entire stay. A change in headcount
   // must not erase a valid date range, and a change of nights must not erase guests.
   let guestsText=text, nightsText=text;
-  for (const segment of text.split(/\b(?:perdon|disculpa|corrijo|correccion|mejor dicho|en realidad|finalmente|ahora(?= somos)|al final)\b/).slice(1)) {
-    const corrected=segment.replace(/^[ ,.:;]+/,"");
+  for (const segment of text.split(/\b(?:perdon|disculpa|corrijo|correccion|cambio de planes|mejor dicho|en realidad|finalmente|ahora(?= (?:somos|seremos))|al final)\b/).slice(1)) {
+    const corrected=segment.replace(/^[ ,.:;]+/,"").replace(/^(?:solo|solamente) /,"");
     if (/\b(?:somos|seremos|para) \d+(?!\d| noches?)\b|\b\d+ (?:personas?|huespedes?|adultos?)\b/.test(corrected) || /^\d{1,2}[.!]?$/.test(corrected)) guestsText=corrected;
     if (/\b\d+ noches?\b/.test(corrected) || /\bdel? \d+/.test(corrected)) nightsText=corrected;
   }
   if (/\b(?:no somos|ya no|en vez de|no quiero|no deseo|cancelar|vuelos?|pasajes?|restaurantes?|taxis?|mesas?|tareas?)\b/.test(text)) return false;
+  // Fold only explicitly additive counts of the same unit. In particular,
+  // "8 personas, 5 adultos y 3 niños" is a breakdown, not 16 people.
+  const sum=/\b(\d+) (adultos?|personas?|huespedes?)\s*(?:y|mas|\+)\s*(?:otr[oa]s? )?(\d+) (adultos?|personas?|huespedes?)\b/g;
+  for(let i=0;i<6;i++){
+    const joined=guestsText.replace(sum,(all,a,u,b,v)=>{
+      const adult=u.startsWith("adult");
+      if(adult!==v.startsWith("adult"))return all;
+      return (Number(a)+Number(b))+(adult?" adultos":" personas");
+    });
+    if(joined===guestsText)break;
+    guestsText=joined;
+  }
   const count = guestsText.match(/\b(\d+) (?:personas?|huespedes?|guests?|pessoas?|personnes?)\b/);
   const total = Number(count?.[1] ?? guestsText.match(/\b(?:somos|seremos|reservar para|familia de|grupo de) (\d{1,2})(?=[.!?,]*$| por \d+ noches?\b| del? \d)/)?.[1]
     ?? (guestsText!==text ? guestsText.match(/^(\d{1,2})[.!]?$/)?.[1] : 0) ?? 0);

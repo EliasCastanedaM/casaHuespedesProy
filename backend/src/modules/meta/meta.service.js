@@ -1,3 +1,4 @@
+import {contactIntent} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -14,14 +15,14 @@ import { env } from "../../config/env.js";
 import { enqueueHumanAssistanceEmail } from "./meta.human-assistance-email.js";
 import { pool } from "../../config/db.js";
 import {
-  generateAiReply,
+  generateAiReply, reviewContact,
   updateGlobalReservationContextForHandoff,
 } from "../ai/ai.service.js";
 import { globalAssistantWelcome } from "../ai/ai.guest-rules.js";
 import { isOpeningGreetingOnly } from "../ai/ai.pricing.js";
 import {
   HUMAN_ASSISTANCE_OFFER, HUMAN_ASSISTANCE_REPLY, SPECIFIC_INQUIRY_REPLY,
-  isHumanAssistanceRequest, isHumanContactConfirmation, isContinueWithAiConfirmation,
+  isHumanContactConfirmation, isContinueWithAiConfirmation,
   isReservationContactRequest, reservationChoiceOffer, reservationContinueReply, reservationChoiceAction,
 } from "../ai/ai.human-assistance.js";
 import {
@@ -308,30 +309,8 @@ export function verifyMetaSignature(signatureHeader, rawBody) {
   );
 }
 
-// Screen both direct requests and replies to the reservation menu before
-// queuing an advisor notification. Keep the original text for the actual answer.
-function advisorIntentText(message) {
-  const text = String(message ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
-    .toLowerCase().replace(/\s+/g," ").trim();
-  // A question about staff or the process is not consent to be contacted.
-  if (/\bno (?:me (?:contacten?|contactes|llamen?|llames|escriban?|escribas|pasen?|pases|comuniques|derives)|(?:quiero|deseo|necesito) que me (?:contacten|llamen|escriban|pasen|comuniquen))\b/.test(text)) return "";
-  if (/\b(?:no (?:me gustaria|quisiera|quiero|deseo|necesito|prefiero) (?:que me |hablar|contactar|ser |un asesor)|prefiero (?:seguir|continuar) contigo|no me (?:transfieran|transfieras|deriven|comuniquen))\b/.test(text)) return "";
-  if (/\b(?:cuanto (?:tarda|demora|cuesta)|es gratis|tiene costo|si (?:necesito|quisiera|quiero) hablar|como (?:lo solicito|se solicita))\b/.test(text)) return "";
-  if (/\b(?:(?:que me atienda|pasenme con) (?:una? )?(?:persona|asesora?|humano)|(?:quiero|quisiera|necesito|deseo) que me (?:contacten?|llamen?|escriban?) (?:de |desde )?recepcion)\b(?! virtual)/.test(text)) return "pasame con un asesor";
-  const transfer = /\b(?:me (?:puedes?|podrias?) (?:pasar|comunicar|derivar|transferir)|(?:puedes?|podrias?) (?:pasarme|comunicarme|derivarme|transferirme)|me (?:pasas|comunicas|derivas|transfieres)|pasame|comunicame|derivame|transfiereme) (?:con |a )?(?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcion(?:ista)?|alguien de recepcion)\b(?! virtual)/;
-  const info = /\b(?:solo (?:consulto|pregunto|preguntaba|queria saber|quiero saber)|(?:horarios?|horas?) (?:de|del|tiene|atiende)|a que hora|es (?:obligatorio|necesario)|(?:tengo|hay) que hablar|(?:hay|tienen|existe) (?:un |una )?(?:asesora?|agente|recepcionista)|como (?:puedo )?(?:hablar|contactar)|(?:puedo|podria) hablar .{0,35}(?:manana|mas tarde))\b/;
-  if (/\bno (?:deseo|quiero|necesito) (?:hablar|contactar|comunicarme) con (?:un |una |el |la )?(?:asesora?|persona|agente|humano)\b(?! virtual)/.test(text)) return "";
-  if (transfer.test(text) && !/\b(?:no|tampoco|sin que) me (?:pases|pasas|comunicas|derivas|transfieres)\b/.test(text)) return "pasame con un asesor";
-  if (info.test(text) && !/\b(?:quiero|deseo|necesito|prefiero) hablar con (?:un |una |el |la )?(?:asesora?|humano|persona)\b/.test(text)) return "";
-  // Keep an independent request for a person, but don't match "hablar"
-  // against a guest count later in a request addressed to the virtual agent.
-  return text.replace(/\b(?:hablar|comunicarme) con (?:el |la |un |una )?(?:asesora?|asistente|agente) virtual\b/g,"asistente virtual")
-    .replace(/\b(?:asesora?|agente) virtual\b/g,"asistente virtual")
-    .replace(/\bno (quiero|necesito) (?:el |la |un |una )?asistente virtual\b/g,"no $1 ia");
-}
-
 export function isHumanHandoffRequest(text) {
-  return isHumanAssistanceRequest(advisorIntentText(text));
+  return contactIntent(text).authorized;
 }
 
 export async function getHumanAssistanceContext(channel, externalUserId, db = pool) {
@@ -1666,6 +1645,17 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
     LIMIT 1`,[message.channel,message.externalUserId,incomingId]);
   return newer.rows.length>0;
 }
+// A withdrawal may arrive while the independent review is running.
+// Limit the read to newer messages belonging to this chat.
+export async function contactWithdrawn(message,incomingId,db=pool) {
+  const {rows}=await db.query(
+    "SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
+    "AND direction='incoming' AND author='client' AND message_type='text' ORDER BY id DESC LIMIT 12",
+    [message.channel,message.externalUserId,incomingId]);
+  return rows.some(({content})=>contactIntent(content).kind==="decline" ||
+    isContinueWithAiConfirmation(content) || /^\s*(?:1|cancelar|no|mejor no)[.!]?\s*$/i.test(content));
+}
+
 export async function hasFollowingStayFragment(message,incomingId,db=pool) {
   if(!incomingId || message.messageType!=="text" || !isStayFactFragment(message.text)) return false;
   const next=await db.query(`SELECT n.content,n.message_type FROM public.meta_messages i
@@ -1691,6 +1681,7 @@ export async function processMetaMessage(message, overrides = {}) {
     updateHandoffContext: overrides.updateHandoffContext ?? updateGlobalReservationContextForHandoff,
     loadHistory: overrides.loadHistory ?? getRecentConversationHistory,
     generateReply: overrides.generateReply ?? generateAiReply,
+    reviewContact: overrides.reviewContact ?? reviewContact,
     isFirstMetaIncomingMessage: overrides.isFirstMetaIncomingMessage ??
       (mockedPersistence ? async () => false : isFirstMetaIncomingMessage),
     sendReply: overrides.sendReply ?? sendMetaReply,
@@ -1851,6 +1842,11 @@ export async function processMetaMessage(message, overrides = {}) {
         await dependencies.complete(message);
         return {status:"handoff_active"};
       }
+      if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn) &&
+          await (overrides.contactWithdrawn ?? contactWithdrawn)(message,incomingId,dependencies.db)){
+        await dependencies.complete(message);
+        return {status:"contact_withdrawn"};
+      }
       await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
       await dependencies.setHandoff(message.channel, message.externalUserId, true);
       confirmingHumanRequest = true;
@@ -1860,26 +1856,48 @@ export async function processMetaMessage(message, overrides = {}) {
       return {status:"handoff_requested",reason};
     };
     let policies;
+    let intent = contactIntent(message.text);
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
-      const intent = advisorIntentText(message.text);
-      const choice = reservationChoiceAction(intent,choiceHistory || [],lang);
-      const direct = choice === "human" || (choice === null && isHumanAssistanceRequest(intent));
+      let choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
+      if(choice==="human" && intent.kind==="decline")choice="ai";
+      if(choice==="human" && intent.kind==="information")choice="clarify";
+      const selectedAdvisor = choice==="human" && /^\s*(?:(?:opci[oó]n|option|op[cç][aã]o)\s+)?2(?: por favor)?[.!]?\s*$/i.test(message.text);
+      const candidate = choice==="human" || (!choice && intent.authorized);
+      // A numbered answer is scoped to the immediately preceding menu.
+      // For free text, neither a keyword nor the model alone may notify staff.
+      if(consultationEnabled() && candidate && !selectedAdvisor){
+        let verdict="unclear";
+        try {
+          verdict=await dependencies.reviewContact({message:message.text,channel:message.channel,
+            externalUserId:message.externalUserId,afterMenu:choice==="human"});
+        }catch{
+          console.warn("No se pudo comprobar la intención de contacto.");
+        }
+        if(verdict!=="request" || intent.kind==="decline"){
+          const refused=verdict==="decline" || intent.kind==="decline";
+          intent={kind:refused?"decline":"unclear",authorized:false};
+          choice=refused?"ai":"clarify";
+        }
+      }
+      const direct = choice==="human" || (choice===null && intent.authorized);
+      const declinedContact = intent.kind==="decline" && /asesor|recepci[oó]n|contact|transf|comuni|deriv|llam|pasen|pases|escrib/i.test(message.text);
+      const onlyContact = declinedContact && !/tarifa|precio|cu[aá]nto|foto|habitaci|servicio|noche|adulto|persona[s]?\b|ubicaci/i.test(message.text);
       // Check explicit special stays even when the guest also requests staff.
       if (consultationEnabled() && (!choice || direct) && !isOpeningGreetingOnly(message.text)) {
         const readPolicies = overrides.loadPolicies ?? (mockedPersistence ? async()=>({}) : getHotelGuestPolicyRulesService);
         policies = await readPolicies(dependencies.db);
-        if (explicitExcess(message.text,approvedLimits(policies))) {
+        if (intent.kind!=="decline" && explicitExcess(message.text,approvedLimits(policies))) {
           return await requestAdvisor(specialStay(lang).reply,"special_stay");
         }
       }
       if (direct) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
-      if (consultationEnabled() && (choice || isReservationContactRequest(message.text))) {
+      if (consultationEnabled() && (choice || onlyContact || intent.kind==="unclear" || isReservationContactRequest(message.text))) {
         if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
           await dependencies.complete(message);
           return {status:"handoff_active"};
         }
-        const reply = choice === "ai" ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
+        const reply = choice === "ai" || onlyContact ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
         const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
         await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
         await dependencies.complete(message);
@@ -1887,7 +1905,7 @@ export async function processMetaMessage(message, overrides = {}) {
       }
       const yes = isHumanContactConfirmation(message.text);
       const no = isContinueWithAiConfirmation(message.text);
-      const pending = (yes || no) &&
+      const pending = (yes || no) && (!consultationEnabled() || (choiceHistory?.at(-1)?.author==="assistant" && choiceHistory.at(-1).content===HUMAN_ASSISTANCE_OFFER)) &&
         (await dependencies.humanAssistanceContext(message.channel, message.externalUserId)).awaitingConfirmation;
       if (pending) {
         if (yes) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
@@ -1985,7 +2003,11 @@ export async function processMetaMessage(message, overrides = {}) {
           welcomeSentWithProcessing = firstMessage;
         },
       });
-      if (result.mode === "special_stay") return await requestAdvisor(result.reply,"special_stay");
+      if (result.mode === "special_stay" && intent.kind!=="decline") return await requestAdvisor(result.reply,"special_stay");
+      if (result.mode === "special_stay") {
+        result.mode="consultation_information";
+        result.reply="Respetaré tu decisión de no solicitar contacto. Para este grupo, recepción prepara una propuesta personalizada cuando tú lo solicites.";
+      }
       brochureEligible = result.mode === "consultation_information";
       if (!mockedPersistence && incomingId && result.mode === "consultation_information" && directInterest(message.text)) {
         result.reply = await addInterestInvitation(guestMessage,incomingId,result.reply,dependencies.db);
