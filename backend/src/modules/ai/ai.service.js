@@ -1,3 +1,5 @@
+import {quoteChoice} from "./ai.consultation-revision.js";
+import {consultationText} from "./ai.consultation-output.js";
 import {approvedLimits, exceedsLimit, explicitExcess, explicitRange, pastArrivalQuestion, specialStay} from "./ai.special-stay.js";
 import {planParty,describeParty,partyRevision,explicitFamilyStay} from "./ai.party.js";
 import {amountFollowUp, stayEstimate} from "./ai.stay-estimate.js";
@@ -950,7 +952,9 @@ export async function generateConsultationReply({channel,externalUserId,message,
     const plan=planParty(revision.stay,catalog,policies);
     return {reply:revision.prefix+describeParty(plan,lang),estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
   }
-  // Room-only quotes lack guest counts. Re-extract the full stay if limits apply.
+  const choice=quoteChoice({message,history:recent,lang,today:todayLima,catalog,rates,policies});
+  if(choice)return choice;
+  // Legacy undated summaries cannot establish the whole party.
   const verified = !limits.maxGuests && !limits.maxNights &&
     amountFollowUp(message,recent,lang,rates,todayLima);
   if(verified) return {reply:verified,estimated:true,mode:"consultation_information",responseId:null,deterministic:true};
@@ -1025,14 +1029,13 @@ export async function generateConsultationReply({channel,externalUserId,message,
       estimate=stayEstimate(stay,lang,rates);
     }
     if(typeof parsed.reply!=="string"||(!parsed.reply.trim()&&!estimate)||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
-    let reply=officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,""));
+    let reply=consultationText({message,prose:officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,"")),
+      estimate,official,lang,handoff:parsed.handoff});
     if(!official.payment_information && !/\b(?:plin|pago|transferencia|yape)\b/i.test(reply)){
       reply=reply.replace(/(?:\+?51[\s.-]*)?943[\s.-]*030[\s.-]*098\b/g,HUMAN_ATTENTION_PHONE);
     }
     if(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services && !reply.includes(SERVICES_PAGE_URL))
       reply+="\n"+SERVICES_PAGE_URL;
-    if (stay && /S\s*\/|\b(?:PEN|soles)\b/i.test(reply) && !serviceInquiry && !paymentType) reply="";
-    if(estimate) reply=[estimate,reply].filter(Boolean).join("\n\n");
     if(!reply) throw Error("Missing validated response");
     return {reply,...(estimate?{estimated:true}:{}),responseId:null,deterministic:false,mode:parsed.handoff&&!group?"human_review_required":"consultation_information",
       ...(serviceInquiry && classifyServiceInquiry(resolvedService).kind==="general" && !parsed.handoff && official.services?{image_url:SERVICES_IMAGE_URL}:{})};

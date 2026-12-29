@@ -313,7 +313,13 @@ export function verifyMetaSignature(signatureHeader, rawBody) {
 function advisorIntentText(message) {
   const text = String(message ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .toLowerCase().replace(/\s+/g," ").trim();
-  if (/\bno (?:me (?:contacten?|contactes|llamen?|llames|escriban?|escribas)|quiero que me (?:contacten|llamen|escriban))\b/.test(text)) return "";
+  // A question about staff or the process is not consent to be contacted.
+  if (/\bno (?:me (?:contacten?|contactes|llamen?|llames|escriban?|escribas|pasen?|pases|comuniques|derives)|(?:quiero|deseo|necesito) que me (?:contacten|llamen|escriban|pasen|comuniquen))\b/.test(text)) return "";
+  const transfer = /\b(?:me (?:puedes?|podrias?) (?:pasar|comunicar|derivar|transferir)|(?:puedes?|podrias?) (?:pasarme|comunicarme|derivarme|transferirme)|me (?:pasas|comunicas|derivas|transfieres)|pasame|comunicame|derivame|transfiereme) (?:con |a )?(?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcion(?:ista)?|alguien de recepcion)\b(?! virtual)/;
+  const info = /\b(?:solo (?:consulto|pregunto|preguntaba|queria saber|quiero saber)|(?:horarios?|horas?) (?:de|del|tiene|atiende)|a que hora|es (?:obligatorio|necesario)|(?:tengo|hay) que hablar|(?:hay|tienen|existe) (?:un |una )?(?:asesora?|agente|recepcionista)|como (?:puedo )?(?:hablar|contactar)|(?:puedo|podria) hablar .{0,35}(?:manana|mas tarde))\b/;
+  if (/\bno (?:deseo|quiero|necesito) (?:hablar|contactar|comunicarme) con (?:un |una |el |la )?(?:asesora?|persona|agente|humano)\b(?! virtual)/.test(text)) return "";
+  if (transfer.test(text) && !/\b(?:no|tampoco|sin que) me (?:pases|pasas|comunicas|derivas|transfieres)\b/.test(text)) return "pasame con un asesor";
+  if (info.test(text) && !/\b(?:quiero|deseo|necesito|prefiero) hablar con (?:un |una |el |la )?(?:asesora?|humano|persona)\b/.test(text)) return "";
   // Keep an independent request for a person, but don't match "hablar"
   // against a guest count later in a request addressed to the virtual agent.
   return text.replace(/\b(?:hablar|comunicarme) con (?:el |la |un |una )?(?:asesora?|asistente|agente) virtual\b/g,"asistente virtual")
@@ -1856,14 +1862,15 @@ export async function processMetaMessage(message, overrides = {}) {
       const intent = advisorIntentText(message.text);
       const choice = reservationChoiceAction(intent,choiceHistory || [],lang);
       const direct = choice === "human" || (choice === null && isHumanAssistanceRequest(intent));
-      if (direct) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
-      if (consultationEnabled() && !choice && !isOpeningGreetingOnly(message.text)) {
+      // Check explicit special stays even when the guest also requests staff.
+      if (consultationEnabled() && (!choice || direct) && !isOpeningGreetingOnly(message.text)) {
         const readPolicies = overrides.loadPolicies ?? (mockedPersistence ? async()=>({}) : getHotelGuestPolicyRulesService);
         policies = await readPolicies(dependencies.db);
         if (explicitExcess(message.text,approvedLimits(policies))) {
           return await requestAdvisor(specialStay(lang).reply,"special_stay");
         }
       }
+      if (direct) return await requestAdvisor(localized(lang,"human",HUMAN_ASSISTANCE_REPLY));
       if (consultationEnabled() && (choice || isReservationContactRequest(message.text))) {
         if (await dependencies.getHandoff(message.channel,message.externalUserId)) {
           await dependencies.complete(message);

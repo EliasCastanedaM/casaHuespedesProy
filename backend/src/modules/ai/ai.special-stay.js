@@ -39,14 +39,21 @@ export function explicitRange(message) {
   const dates = [...text.matchAll(/\b(\d{4}-\d\d-\d\d|\d\d?\/\d\d?\/\d{4})\b/g)]
     .map(([d])=>d.includes("/") ? isoDay(...d.split("/")) : d);
   if (dates.length===2) return {arrival:dates[0],departure:dates[1]};
-  const range = text.match(/\bdel?\s+(\d{1,2})(?: de ([a-z]+)(?: (?:del? )?(\d{4}))?)? al? (\d{1,2}) de ([a-z]+)(?: (?:del? )?(\d{4}))?\b/);
+  const numeric = text.match(/\b(\d{1,2})\/(\d{1,2})\s*(?:al?|[-–])\s*(\d{1,2})\/(\d{1,2})\b(?!\/)/);
+  if(numeric) return minimumDuration(numeric[1],Number(numeric[2]),numeric[3],Number(numeric[4]));
+  const range = text.match(/\bdel? (\d{1,2})(?: (?:de )?([a-z]+)\.?(?: (?:del? )?(\d{4}))?)? al? (\d{1,2}) (?:de )?([a-z]+)\.?(?: (?:del? )?(\d{4}))?\b/);
   if (!range) return {};
   const [,from,month1,year1,to,month2,year2] = range;
-  const first = months.indexOf(month1 || month2)+1, last = months.indexOf(month2)+1;
+  const month = value => months.findIndex(m=>m===value || m.slice(0,3)===value)+1;
+  const first = month(month1 || month2), last = month(month2);
   if (!first || !last) return {};
   if (year2 && (year1 || first===last)) {
     return {arrival:isoDay(from,first,year1 || year2),departure:isoDay(to,last,year2)};
   }
+  return minimumDuration(from,first,to,last);
+}
+
+function minimumDuration(from,first,to,last) {
   // Check a common and a leap year. A range spanning February may differ by a day.
   const durations=[];
   for (const year of [2000,2001]) {
@@ -61,23 +68,40 @@ export function explicitRange(message) {
 export function explicitExcess(message, limits) {
   if (!limits.maxGuests && !limits.maxNights) return false;
   const words = ["cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce"];
-  const text = String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+  let text = String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
     .replace(/\s+/g," ").trim()
     .replace(/\b(?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>w==="un"||w==="una"?1:words.indexOf(w));
+  // Keep hotel facts before a separate request for transport or a restaurant.
+  text = text.split(/\s+(?:y |tambien |ademas )(?:tambien )?(?:necesito|quiero|busco|quisiera|deseo) (?:1 |el )?(?:taxi|vuelo|pasaje|restaurante|mesa)\b/)[0];
+  // Replace the corrected dimension, not the entire stay. A change in headcount
+  // must not erase a valid date range, and a change of nights must not erase guests.
+  let guestsText=text, nightsText=text;
+  for (const segment of text.split(/\b(?:perdon|disculpa|corrijo|correccion|mejor dicho|en realidad|finalmente|ahora(?= somos)|al final)\b/).slice(1)) {
+    const corrected=segment.replace(/^[ ,.:;]+/,"");
+    if (/\b(?:somos|seremos|para) \d+(?!\d| noches?)\b|\b\d+ (?:personas?|huespedes?|adultos?)\b/.test(corrected) || /^\d{1,2}[.!]?$/.test(corrected)) guestsText=corrected;
+    if (/\b\d+ noches?\b/.test(corrected) || /\bdel? \d+/.test(corrected)) nightsText=corrected;
+  }
   if (/\b(?:no somos|ya no|en vez de|no quiero|no deseo|cancelar|vuelos?|pasajes?|restaurantes?|taxis?|mesas?|tareas?)\b/.test(text)) return false;
-  const total = Number(text.match(/\b(\d+) (?:personas?|huespedes?|guests?|pessoas?|personnes?)\b/)?.[1]
-    ?? text.match(/\b(?:somos|reservar para) (\d{1,2})(?=[.!?,]*$| por \d+ noches?\b)/)?.[1] ?? 0);
-  const adults = Number(text.match(/\b(\d+) (?:adultos?|adults?|adultes?)\b/)?.[1] || 0);
-  const minors = [...text.matchAll(/\b(\d+) (?:nin[oa]s?|menor(?:es)?|bebes?|hij[oa]s?|children|enfants?|criancas?)\b/g)];
+  const count = guestsText.match(/\b(\d+) (?:personas?|huespedes?|guests?|pessoas?|personnes?)\b/);
+  const total = Number(count?.[1] ?? guestsText.match(/\b(?:somos|seremos|reservar para|familia de|grupo de) (\d{1,2})(?=[.!?,]*$| por \d+ noches?\b| del? \d)/)?.[1]
+    ?? (guestsText!==text ? guestsText.match(/^(\d{1,2})[.!]?$/)?.[1] : 0) ?? 0);
+  const adults = Number(guestsText.match(/\b(\d+) (?:adultos?|adults?|adultes?)\b/)?.[1] || 0);
+  const minors = [...guestsText.matchAll(/\b(\d+) (?:nin[oa]s?|menor(?:es)?|bebes?|hij[oa]s?|children|enfants?|criancas?)\b/g)];
   let children = 0, end;
   for (const part of minors) {
-    if (end !== undefined && !/^(?: de \d+ anos?)? *(?:,|y|e|\+|mas|and) *$/.test(text.slice(end,part.index))) break;
+    if (end !== undefined && !/^(?: de \d+ anos?)? *(?:,|y|e|\+|mas|and) *$/.test(guestsText.slice(end,part.index))) break;
     children += Number(part[1]);
     end = part.index + part[0].length;
   }
-  const range = explicitRange(text);
-  const nights = range.nights || Number(text.match(/\b(\d+) (?:noches?|nights?|nuits?|noites?)\b/)?.[1] || 0);
-  return exceedsLimit({...range,adults:Math.max(total,adults+children),nights},limits);
+  // "8 personas y un bebé adicional" differs from "8 personas, incluido un bebé".
+  const extra = count && minors.length && /^(?: y | mas | \+ )$/.test(
+    guestsText.slice(count.index+count[0].length,minors[0].index));
+  const guests=Math.max(adults+children,total+(extra ? children : 0));
+  const range = explicitRange(nightsText);
+  const week = /\b(?:por |durante |para |quedarnos |reservar |^)1 semana\b/.test(nightsText)
+    && !/\b(?:aprox\w*|quizas|tal vez|casi|menos de|alrededor de|dentro de|de aqui a|en 1 semana)\b/.test(nightsText);
+  const nights = range.nights || Number(nightsText.match(/\b(\d+) (?:noches?|nights?|nuits?|noites?)\b/)?.[1] || (week?7:0));
+  return exceedsLimit({...range,adults:guests,nights},limits);
 }
 
 export function specialStay(lang="es") {
