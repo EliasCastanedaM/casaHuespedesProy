@@ -3,43 +3,58 @@
 const normalize = text => String(text ?? "").normalize("NFKD")
   .replace(/\p{M}|\p{Cf}/gu,"").toLowerCase().replace(/[*_~]/g,"").replace(/\s+/g," ");
 
-const statusClaims = [
-  /\b(?:reserv\w*|book(?:ed|ing|ings)?|confirm\w*|disponib\w*|disponiv\w*|availability|available|unavailable|cupos?|vacantes?|vacanc\w*)\b/,
-  /\b(?:garanti\w*|guarante\w*|asegurad[oa]s?|asegure|apartamos|aparte|separe|separamos|bloquee|bloqueamos|quedo registrada|a tu nombre)\b/,
-  /\b(?:apartad[oa]s?|bloquead[oa]s?|agotad[oa]s?|sold out|sin lugar|quedan? habitaciones|(?:tenemos|hay) (?:una? |\d+ )?habitacion(?:es)?)\b/,
-  /\b(?:habitacion|cuarto|alojamiento|estadia)\b.{0,30}\b(?:list[oa]|separad[oa]|registrad[oa]|libre)\b/,
-  /\bya (?:(?:te|le|les|lo|se) )?(?:notifique|notifico|avise|derive|envie|registre|separo|separe|comunique|asigne)\b/
-];
-const mentionsCommitment = text => statusClaims.some(pattern=>pattern.test(text));
-
-function mentionsPrice(text) {
-  return /\p{Sc}|\bs\s*\/\.?\s*\d|\d\s*sol\b/u.test(text) ||
-    /\b(?:pen|usd|eur|soles|dolares|euros|tarifa\w*|precios?|importe|subtotal|total a pagar|per night|por noche|par nuit|por noite)\b/.test(text) ||
-    /\b(?:cuesta\w*|sale|seria\w*|total|costs?|rates?|price|valor|monto|pagar|abonar)\D{0,16}\d/.test(text);
-}
-
 function authoritativeFacts(official,lang) {
-  const facts=[official.services?.answer,official.room_location,official.sea_view,official.tourism];
+  const facts=[official.media,official.social,official.services?.answer,official.room_location,official.sea_view,official.tourism];
   if(lang==="es")facts.push(official.policy,official.payment_information,official.location);
   return [...new Set(facts.filter(x=>typeof x==="string" && x.trim()))].join("\n\n");
 }
 
 const review = {
-  es:"Solo administración puede verificar la disponibilidad y confirmar una reserva. Este mensaje no confirma una reserva ni una tarifa final.",
+  es:"Solo recepción puede verificar la disponibilidad y gestionar una reserva. Si deseas que te comuniquemos con recepción, escribe «hablar con un asesor». También puedo seguir ayudándote por aquí.",
   en:"Only our staff can check availability and confirm a booking. This is not a booking confirmation or a guaranteed rate.",
   pt:"Somente a administração verifica a disponibilidade e confirma reservas. Esta mensagem não confirma uma reserva nem uma tarifa final.",
   fr:"Seule la réception peut vérifier les disponibilités et confirmer une réservation. Ce message ne confirme ni réservation ni tarif définitif."
 };
 
-export function consultationText({message,prose,estimate,official,lang,handoff}) {
-  const text=normalize(prose);
-  const managed=handoff || mentionsCommitment(text) || mentionsCommitment(normalize(message));
-  const priceRequest=/\b(?:cuanto (?:me )?(?:saldria|sale|cuesta|seria)|precios?|tarifas?|cotiza\w*|how much|prices?|quanto custa|combien coute)\b/.test(normalize(message));
-  if (!estimate && !managed && !mentionsPrice(text) && !priceRequest) return prose;
+// The model extracts structured stay details. No free-form model output
+// (including translations and links) is ever copied into a consultation.
+function roomSummary(message,rooms,lang) {
+  const keys=normalize(message).match(/\b(?:matrimonial|doble|triple|familiar|double|family|executive|ejecutiva)\b/g);
+  const wanted=(keys||[]).map(k=>({double:"doble",family:"familiar",executive:"ejecutiva"})[k]||k);
+  const people=({es:"personas",en:"guests",pt:"pessoas",fr:"personnes"})[lang]||"personas";
+  return rooms.filter(r=>{
+    const name=normalize(r.name);
+    if(!wanted.length)return true;
+    if(name.includes("familiar") && /familiar [12]\b/.test(normalize(message)))
+      return normalize(message).includes(name);
+    return wanted.some(k=>name.includes(k) && !(k==="matrimonial" && wanted.includes("ejecutiva")));
+  }).map(r=>[r.name,r.beds,r.reference_capacity && String(r.reference_capacity).replace(/ personas$/, "")+" "+people].filter(Boolean).join(" · ")).join("\n");
+}
+
+const clarify={
+  es:"¿Qué te gustaría conocer del hospedaje? Puedo ayudarte con habitaciones, fotos, servicios o un estimado para tu estadía.",
+  en:"Would you like room details, photos, services or an estimate for your stay?",
+  pt:"Gostaria de informações sobre quartos, fotos, serviços ou uma estimativa da estadia?",
+  fr:"Souhaitez-vous des informations sur les chambres, les photos, les services ou une estimation du séjour ?"
+};
+export function consultationText({message,estimate,official,lang,handoff}) {
+  const input=normalize(message);
   const facts=authoritativeFacts(official,lang);
-  if (estimate) return [estimate,facts].filter(Boolean).join("\n\n");
-  if (priceRequest && !managed && !facts && lang==="es")
-    return "Para calcular el alojamiento, ¿me confirmas las fechas, cuántos adultos viajan y las edades de los menores, si los hay?";
-  if (managed || !facts) return [facts,review[lang] || review.es].filter(Boolean).join("\n\n");
-  return facts;
+  const managed=handoff || /\b(?:reserv\w*|book\w*|disponib\w*|availab\w*|cupos?|vacantes?|libres?|separar|apartar|guardar|hay espacio)\b/.test(input);
+  const price=/\b(?:cuanto (?:me )?(?:saldria|sale|cuesta|seria)|precios?|tarifas?|cotiza\w*|how much|prices?|quanto custa|combien coute)\b/.test(input);
+  const parts=[estimate,facts];
+  if(!estimate && price && lang==="es")
+    parts.push("Para calcular el alojamiento, ¿me confirmas las fechas, cuántos adultos viajan y las edades de los menores, si los hay?");
+  else if(!estimate && !facts && official.rooms?.length && !managed)
+    parts.push(roomSummary(message,official.rooms,lang));
+  if(managed)parts.push(review[lang] || review.es);
+  if(parts.some(Boolean))return parts.filter(Boolean).join("\n\n");
+  if(lang==="es" && /\b(?:gracias|agradezco)\b/.test(input))return "¡Con mucho gusto! 😊";
+  if(lang==="es" && /\b(?:no (?:quiero|necesito|deseo|me gustaria|me contacten)|prefiero (?:seguir|continuar) contigo)\b/.test(input))
+    return "De acuerdo, sigamos por aquí. ¿En qué más puedo ayudarte?";
+  if(lang==="es" && /\b(?:horarios?|a que hora|check[ -]?(?:in|out))\b/.test(input))
+    return "No tengo un horario verificado para esa consulta. Si deseas que recepción lo revise, escribe «hablar con un asesor».";
+  if(lang==="es" && /\b(?:asesor|recepcionista|atencion humana)\b/.test(input))
+    return "Si quieres hablar con recepción, escribe «hablar con un asesor». También podemos continuar por aquí.";
+  return clarify[lang] || clarify.es;
 }

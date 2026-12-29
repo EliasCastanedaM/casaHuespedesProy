@@ -70,7 +70,11 @@ export function explicitExcess(message, limits) {
   const words = ["cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce"];
   let text = String(message).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
     .replace(/\s+/g," ").trim()
+    .replace(/\bcada un[ao]\b/g,"cada familia")
     .replace(/\b(?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>w==="un"||w==="una"?1:words.indexOf(w));
+  text=text.replace(/\b(?:mi|nuestro|nuestra) (bebe|hijo|hija)\b/g,"1 $1")
+    .replace(/\b(?:solo )?vamos (?:a ser )?(\d+)(?=[.!?,]*$| personas?\b| adultos?\b)/g,"somos $1")
+    .replace(/\b(\d+) (?:familias|grupos) de (\d+) personas cada (?:familia|grupo)\b/g,(_,groups,size)=>Number(groups)*Number(size)+" personas");
   // Keep hotel facts before a separate request for transport or a restaurant.
   text = text.split(/\s+(?:y |tambien |ademas )(?:tambien )?(?:necesito|quiero|busco|quisiera|deseo) (?:1 |el )?(?:taxi|vuelo|pasaje|restaurante|mesa)\b/)[0];
   // Replace the corrected dimension, not the entire stay. A change in headcount

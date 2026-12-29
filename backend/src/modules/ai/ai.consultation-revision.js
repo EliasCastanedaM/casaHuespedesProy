@@ -1,9 +1,11 @@
+import {referencedQuotedOption} from "./ai.quote-choice.js";
 import {describeParty,planParty} from "./ai.party.js";
 import {withAssistantEmoji} from "./ai.presentation.js";
 import {stayEstimate} from "./ai.stay-estimate.js";
 import {approvedLimits,exceedsLimit,pastArrivalQuestion,specialStay} from "./ai.special-stay.js";
 
 const question="¿Qué opción quieres recalcular con ese cambio de noches? Responde 1 o 2. 😊";
+const sharing="Esta opción requiere compartir cama con menores de 5 años. ¿Están de acuerdo en compartirla para la nueva estadía?";
 const refresh="Para actualizar el cálculo, ¿me confirmas la habitación, las fechas y quiénes viajan, con las edades de los menores?";
 const info=reply=>({reply,deterministic:true,responseId:null,mode:"consultation_information"});
 const role=m=>m?.author ?? m?.role;
@@ -27,8 +29,12 @@ function selection(message,history) {
       role(history.at(-3))!=="assistant")return null;
   change=duration(history.at(-2).content);
   if(!change)return null;
-  const pick=normalized(message).match(/^(?:la )?(?:opcion )?(1|2|primera|segunda|recomendada|alternativa)(?: por favor)?$/);
-  if(!pick)return null;
+  const pick=normalized(message).match(/^(?:la )?(?:opcion )?(1|2|primera|segunda|recomendada|alternativa)(?: opcion)?(?: por favor)?$/);
+  if(!pick){
+    const name=normalized(message).replace(/^(?:prefiero |elijo |quiero )?(?:la )?/,"").replace(/ por favor$/,"");
+    if(!/^(?:triple|doble|matrimonial(?: ejecutiva)?|familiar(?: [12])?)$/.test(name))return null;
+    return {change,raw:history.at(-3).content,name};
+  }
   return {change,raw:history.at(-3).content,index:["1","primera","recomendada"].includes(pick[1])?0:1};
 }
 
@@ -49,11 +55,16 @@ function groupOptions(raw,dates,catalog,policies) {
   if(!rooms.length)return null;
   const adults=rooms.reduce((n,r)=>n+Number(r[1]),0);
   const ages=rooms.flatMap(r=>r[2]?r[2].split(", ").map(Number):[]);
-  const facts={...dates,adults,ages};
+  // Never infer pet count from a historical fee. A tariff change would
+  // silently change the number of pets. Legacy quotes must be refreshed.
+  const pets=Number(first.match(/Mascotas \(sujeto a autorización\) × (\d+) · /)?.[1]||0);
+  const facts={...dates,adults,ages,pets};
   // Require a complete round trip against today's catalog, including the
   // distribution of children, supplements and any sharing conditions.
-  for(const separateBeds of [false,true]){
-    const plan=planParty({...facts,separateBeds},catalog,policies);
+  const unmatched=raw.startsWith("La preferencia indicada");
+  const preferences=unmatched ? catalog.map(r=>[r.slug]) : [[],...catalog.filter(r=>first.includes(r.name+" (adultos:")).map(r=>[r.slug])];
+  for(const requested of preferences)for(const separateBeds of [false,true]){
+    const plan=planParty({...facts,separateBeds,requested},catalog,policies);
     const rendered=describeParty(plan);
     if(plan.plans?.length===2 && (raw===rendered || raw===withAssistantEmoji(rendered)))
       return {facts:{...facts,separateBeds},plans:plan.plans};
@@ -63,9 +74,14 @@ function groupOptions(raw,dates,catalog,policies) {
 
 export function quoteChoice({message,history,lang,today,catalog,rates,policies}) {
   if(lang!=="es")return null;
-  const turn=selection(message,history);
+  const pending=role(history.at(-1))==="assistant" && history.at(-1).content===withAssistantEmoji(sharing)
+    && ["client","user"].includes(role(history.at(-2)));
+  const accept=pending && /^(?:si(?: por favor)?|(?:si )?(?:acepto|aceptamos|de acuerdo)(?: compartir cama)?)$/.test(normalized(message));
+  const decline=pending && /^(?:no|no gracias|no acepto|sin compartir cama)$/.test(normalized(message));
+  const turn=accept || decline ? selection(history.at(-2).content,history.slice(0,-2)) : selection(message,history);
   if(!turn?.raw)return null;
-  const {raw,change,index}=turn;
+  const {raw,change}=turn;
+  let index=turn.index;
   const group=/^(?:Opciones de alojamiento|La preferencia indicada no cubre al grupo)/.test(raw)
     && raw.includes("\n\n2. Alternativa\n");
   const room=raw.startsWith("Estimado de alojamiento · ");
@@ -84,6 +100,13 @@ export function quoteChoice({message,history,lang,today,catalog,rates,policies})
   const past=pastArrivalQuestion(arrival,today,lang);
   if(past)return info(past);
   if(room && limits.maxGuests)return info("¿Cuántos adultos y menores viajan? Indícame las edades de los menores para revisar la estadía ampliada.");
+  if(turn.name){
+    const choices=party ? party.plans.map(p=>p.rooms) : options.map(r=>[r]);
+    const matches=choices.flatMap((rooms,i)=>referencedQuotedOption(turn.name,
+      [...new Set(rooms.map(r=>r.slug))].map(category_slug=>({category_slug}))) ? [i] : []);
+    if(matches.length!==1)return info(question);
+    index=matches[0];
+  }
   if(index==null && (party || options.length===2))return info(question);
   if(room){
     if(options.length>2)return info("¿Qué categoría de habitación quieres recalcular?");
@@ -91,9 +114,11 @@ export function quoteChoice({message,history,lang,today,catalog,rates,policies})
     return {...info(result),estimated:true};
   }
   const chosen=party.plans[index];
-  if(chosen.conditional)return info("Esta opción requiere compartir cama con menores de 5 años. ¿Están de acuerdo en compartirla para la nueva estadía?");
+  if((accept || decline) && !chosen?.conditional)return info(refresh);
+  if(decline)return info(describeParty(planParty({...revised,shareYoung:false},catalog,policies)));
+  if(chosen.conditional && !accept)return info(sharing);
   const requested=chosen.rooms.map(r=>r.slug);
-  const updated=planParty({...revised,requested,roomCount:requested.length},catalog,policies);
+  const updated=planParty({...revised,shareYoung:accept||null,requested,roomCount:requested.length},catalog,policies);
   const matching=updated.plans?.find(p=>p.key===chosen.key&&!p.conditional);
   if(!matching)return info(refresh);
   return {...info(describeParty({...updated,plans:[matching]})),estimated:true};

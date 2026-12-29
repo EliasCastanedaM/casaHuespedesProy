@@ -5,7 +5,7 @@ import {planParty,describeParty,partyRevision,explicitFamilyStay} from "./ai.par
 import {amountFollowUp, stayEstimate} from "./ai.stay-estimate.js";
 import {isOpeningGreetingOnly} from "./ai.pricing.js";
 import {guestLanguage, localized} from "./guest-language.js";
-import { consultationEnabled, catalogRates, referenceRateReply, seaViewReferenceReply, seaViewInquiry, officialHotelLinks, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
+import { consultationEnabled, catalogRates, referenceRateReply, seaViewReferenceReply, seaViewInquiry, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
 import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
 import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
@@ -990,6 +990,9 @@ export async function generateConsultationReply({channel,externalUserId,message,
   const read=async(key,fn)=>{try{official[key]=await fn();}catch(error){console.warn("Consulta informativa no disponible:",key,diagnosticCode(error));}};
   const roomFacts=/quarto|chambre|compare|comparar|diferencia|habitaci|cuarto|matrimonial|doble|triple|familiar|camas?|room|bed/i.test(message);
   const resolvedService=resolveServiceMessage(message,recent);
+  if(isRoomMediaInquiry(message) && (roomFacts || /\b(?:fotos?|photos?|pictures?|im[aá]genes?)\b/i.test(message)))
+    official.media=formatRoomDetailsReply(catalog,message,lang);
+  if(isHotelSocialMediaInquiry(message) && !official.media)official.social=globalAssistantSocialLinks();
   if(isHotelLocationInquiry(message)) official.location=formatHotelLocationReply();
   if(seaViewInquiry(message)) await read("sea_view",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),"Familiar 2",lang));
   if(isRoomLocationInquiry(message)) await read("room_location",async()=>formatRoomLocationReply(await getPublicRoomCategoriesService(),await getRoomLocationFactsService(),message,lang));
@@ -1016,6 +1019,7 @@ export async function generateConsultationReply({channel,externalUserId,message,
   try{
     const response=await respond(request,{channel,externalUserId,operation:"assistant_response"});
     const parsed=JSON.parse(response.output_text||"{}");
+    if(!Object.hasOwn(parsed,"stay") || typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
     const stay=parsed.stay;
     const review=reviewStay(stay);
     if(review)return review;
@@ -1028,8 +1032,7 @@ export async function generateConsultationReply({channel,externalUserId,message,
     }else{
       estimate=stayEstimate(stay,lang,rates);
     }
-    if(typeof parsed.reply!=="string"||(!parsed.reply.trim()&&!estimate)||typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
-    let reply=consultationText({message,prose:officialHotelLinks(parsed.reply.trim().replace(/\*\*/g,"")),
+    let reply=consultationText({message,
       estimate,official,lang,handoff:parsed.handoff});
     if(!official.payment_information && !/\b(?:plin|pago|transferencia|yape)\b/i.test(reply)){
       reply=reply.replace(/(?:\+?51[\s.-]*)?943[\s.-]*030[\s.-]*098\b/g,HUMAN_ATTENTION_PHONE);

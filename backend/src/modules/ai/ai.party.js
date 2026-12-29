@@ -112,7 +112,7 @@ export function planParty(stay, catalog, rules={}) {
     }
   }
   return {plans:[best,alternative].filter(Boolean),people,length,dated,arrival,departure,
-    children:ages.length,fees,petCost,web:days.some(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end),unmatched:best.penalty>0};
+    children:ages.length,fees,pets,petCost,web:days.some(d=>d>=WEB_SEASON.start&&d<=WEB_SEASON.end),unmatched:best.penalty>0};
 }
 
 const copy={
@@ -141,7 +141,7 @@ export function describeParty(plan,lang="es"){
       const breakdown=[...counts].map(([n,k])=>k+" × S/ "+n).join(" + ");
       return r.name+" ("+labels[4]+": "+r.adults+(r.ages.length?", "+labels[5]+": "+r.ages.join(", "):"")+(r.parentsShare?" · "+parents: "")+(r.shared?" · "+labels[2]+" × "+r.shared:"")+", "+w[7]+": "+r.beds+") · "+breakdown;
     });
-    for(const [idx,fee] of [plan.fees,plan.petCost].entries())if(fee)parts.push(labels[idx]+" · "+(plan.length||1)+" × S/ "+fee);
+    for(const [idx,fee] of [plan.fees,plan.petCost].entries())if(fee)parts.push(labels[idx]+(idx===1?" × "+plan.pets:"")+" · "+(plan.length||1)+" × S/ "+fee);
     const condition=conditional?({
       es:"Solo si aceptan compartir cama con los menores de 5 años",
       en:"Only if you agree to share a bed with children under 5",

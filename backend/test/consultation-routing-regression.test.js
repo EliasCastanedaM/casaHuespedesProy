@@ -27,6 +27,39 @@ const turn=(message,history,config=policies,respond=offline)=>generateConsultati
   channel:"whatsapp",externalUserId:"offline",message,history,now
 },{loadCatalog:async()=>catalog,loadPolicies:async()=>config,loadServices:async()=>[],respond});
 const cases=[
+ ["¿Cuánto tarda en responder un asesor personal?", "auto"],
+ ["¿Es gratis hablar con un asesor?", "auto"],
+ ["Solo quiero información, no me pasen con ningún asesor personal", "auto"],
+ ["¿A qué hora atiende recepción?", "auto"],
+ ["Quiero una habitación para una persona", "auto"],
+ ["No me gustaría hablar con un asesor, prefiero seguir contigo", "auto"],
+ ["Si necesito hablar con un asesor, ¿cómo lo solicito?", "auto"],
+ ["No quiero que me contacten por ahora", "auto"],
+ ["Que me atienda una persona por favor", "guest"],
+ ["¿Podría atenderme un asesor humano?", "guest"],
+ ["¿Me podrías comunicar con recepción, por favor?", "guest"],
+ ["Quisiera que me contacten de recepción", "guest"],
+ ["¿Puedes transferirme con un asesor por favor?", "guest"],
+ ["Quiero que me atienda una persona real", "guest"],
+ ["Deseo hablar directamente con el administrador", "guest"],
+ ["Por favor, pásenme con un asesor", "guest"],
+ ["Quiero reservar para 2 personas por 3 noches", "auto"],
+ ["Quiero reservar para 7 adultos y un menor", "auto"],
+ ["Quiero reservar para 9 personas, al final solo vamos 5", "auto"],
+ ["Quiero reservar del 30 dic al 2 ene", "auto"],
+ ["Quiero reservar para 8 personas, de las cuales 2 son niños", "auto"],
+ ["Quiero reservar para 9 adultos, en realidad somos 8 personas", "auto"],
+ ["Quiero reservar, no somos 10, somos 3 personas", "auto"],
+ ["Quiero reservar para 4 noches, llego dentro de una semana", "auto"],
+ ["Quiero reservar para 5 adultos y 4 niños", "special"],
+ ["Quiero reservar para dos familias de 5 personas cada una", "special"],
+ ["Quiero reservar para 8 adultos y mi bebé", "special"],
+ ["Quiero reservar del 28 de enero al 4 de febrero de 2027", "special"],
+ ["Quiero reservar del 2 al 9 de febrero", "special"],
+ ["Quiero reservar para 4 adultos, corrijo, vamos a ser 10", "special"],
+ ["Quiero reservar por seis noches para dos personas", "special"],
+ ["Quiero reservar para 9 personas y me gustaría recibir fotos", "special"],
+
  ["Quiero hablar con el asesor virtual para conocer precios","auto"],
  ["No me contacten todavía, solo quería saber si hay un asesor personal","auto"],
  ["No quiero reservar, solo quiero saber si hay un asesor personal","auto"],
@@ -62,7 +95,7 @@ const cases=[
 ];
 
 for (const channel of ["whatsapp","instagram","facebook"]) {
-  test(channel+" · 32 decisiones de atención con avisos simulados",async t=>{
+  test(channel+" · 64 decisiones de atención con avisos simulados",async t=>{
     const old=process.env.CHP_CONSULTATION_ONLY;
     process.env.CHP_CONSULTATION_ONLY="true";
     t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
@@ -138,4 +171,58 @@ test("cambiar las noches conserva la opción elegida, respeta límites y descart
   const choose=await turn(request,[rooms],{});
   assert.match(choose.reply,/1 o 2/);
   assert.match((await turn("2",[rooms,client(request),assistant(choose.reply)],{})).reply,/S\/ 840/);
+});
+
+test("una consulta de categoría nunca reproduce texto libre, incluso sin palabras de reserva",async()=>{
+  for(const reply of ["Sí, hay espacio para ustedes en esas fechas.","Les guardé la triple para mañana.",
+    "Quedan dos dobles libres para el sábado.","Listo, ya tienen habitación para el 31.",
+    "Everything is set for your arrival.", "Ya está todo a tu nombre", "XYZ libre", undefined]){
+    const result=await turn("¿Me cuentas un poco más sobre la habitación triple?",[client("Hola")],policies,
+      async(req,meta)=>{
+        if(meta.operation==="scope_classifier")return {output_text:"HOTEL"};
+        assert.equal(req.text.format.schema.properties.reply,undefined);
+        return {output_text:JSON.stringify({reply,stay:null,handoff:false})};
+      });
+    assert.equal(result.reply,"Triple - 3 Camas · 3 camas de 1½ plazas · 3 personas");
+  }
+});
+
+test("al ampliar noches conserva mascotas y admite el nombre y el ordinal de la alternativa",async()=>{
+  const config={...policies,mascotas:{review_status:"verified",config:{amount_pen:20,charge_frequency:"pet_per_night"}}};
+  const previous=assistant(describeParty(planParty({...stay,pets:2},catalog,config)));
+  const request="¿Y una noche más?";
+  const ask=await turn(request,[previous],config);
+  assert.match(ask.reply,/1 o 2/);
+  const history=[previous,client(request),assistant(ask.reply)];
+  for(const choice of ["la triple","la primera opción","1"]){
+    const next=await turn(choice,history,config);
+    assert.match(next.reply,/S\/ 840/);
+    assert.match(next.reply,/Mascotas .*× 2 · 3 × S\/ 40/);
+  }
+  const changed={...config,mascotas:{...config.mascotas,config:{amount_pen:40,charge_frequency:"pet_per_night"}}};
+  assert.doesNotMatch((await turn("1",history,changed)).reply,/S\//);
+});
+
+test("ofrece atención humana sin afirmar disponibilidad ni contactar a recepción",async t=>{
+  const old=process.env.CHP_CONSULTATION_ONLY;
+  process.env.CHP_CONSULTATION_ONLY="true";
+  t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
+  for(const channel of ["whatsapp","instagram","facebook"]){
+    for(const text of ["¿Tienen una habitación matrimonial disponible para mañana?",
+      "¿Hay espacio para el sábado?","¿Me guardas la triple?","¿Quedan dos dobles libres?"]){
+      const sent=[];
+      let alerts=0;
+      await processMetaMessage({channel,externalUserId:"offline",messageId:"example",messageType:"text",text},{
+        claim:async()=>({id:1}),getHandoff:async()=>false,setHandoff:offline,
+        loadHistory:async()=>[],loadPolicies:async()=>policies,notifyHumanAssistance:async()=>alerts++,
+        generateReply:offline,sendReply:async(_,reply)=>{sent.push(reply);return {messages:[{id:"mock"}]};},
+        recordOutgoing:async(_,out)=>({...out,status:"sent"}),complete:async()=>{},release:async()=>{},sleep:async()=>{}
+      });
+      assert.equal(alerts,0,text);
+      assert.equal(sent.length,1,text);
+      assert.match(sent[0],/Solo recepción puede verificar/);
+      assert.match(sent[0],/1. Seguir con el asistente virtual/);
+      assert.match(sent[0],/2. Hablar con un asesor personal/);
+    }
+  }
 });

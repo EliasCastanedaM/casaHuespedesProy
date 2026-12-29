@@ -315,6 +315,9 @@ function advisorIntentText(message) {
     .toLowerCase().replace(/\s+/g," ").trim();
   // A question about staff or the process is not consent to be contacted.
   if (/\bno (?:me (?:contacten?|contactes|llamen?|llames|escriban?|escribas|pasen?|pases|comuniques|derives)|(?:quiero|deseo|necesito) que me (?:contacten|llamen|escriban|pasen|comuniquen))\b/.test(text)) return "";
+  if (/\b(?:no (?:me gustaria|quisiera|quiero|deseo|necesito|prefiero) (?:que me |hablar|contactar|ser |un asesor)|prefiero (?:seguir|continuar) contigo|no me (?:transfieran|transfieras|deriven|comuniquen))\b/.test(text)) return "";
+  if (/\b(?:cuanto (?:tarda|demora|cuesta)|es gratis|tiene costo|si (?:necesito|quisiera|quiero) hablar|como (?:lo solicito|se solicita))\b/.test(text)) return "";
+  if (/\b(?:(?:que me atienda|pasenme con) (?:una? )?(?:persona|asesora?|humano)|(?:quiero|quisiera|necesito|deseo) que me (?:contacten?|llamen?|escriban?) (?:de |desde )?recepcion)\b(?! virtual)/.test(text)) return "pasame con un asesor";
   const transfer = /\b(?:me (?:puedes?|podrias?) (?:pasar|comunicar|derivar|transferir)|(?:puedes?|podrias?) (?:pasarme|comunicarme|derivarme|transferirme)|me (?:pasas|comunicas|derivas|transfieres)|pasame|comunicame|derivame|transfiereme) (?:con |a )?(?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcion(?:ista)?|alguien de recepcion)\b(?! virtual)/;
   const info = /\b(?:solo (?:consulto|pregunto|preguntaba|queria saber|quiero saber)|(?:horarios?|horas?) (?:de|del|tiene|atiende)|a que hora|es (?:obligatorio|necesario)|(?:tengo|hay) que hablar|(?:hay|tienen|existe) (?:un |una )?(?:asesora?|agente|recepcionista)|como (?:puedo )?(?:hablar|contactar)|(?:puedo|podria) hablar .{0,35}(?:manana|mas tarde))\b/;
   if (/\bno (?:deseo|quiero|necesito) (?:hablar|contactar|comunicarme) con (?:un |una |el |la )?(?:asesora?|persona|agente|humano)\b(?! virtual)/.test(text)) return "";
