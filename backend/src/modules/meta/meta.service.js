@@ -1,3 +1,4 @@
+import {contactIntent} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -14,14 +15,14 @@ import { env } from "../../config/env.js";
 import { enqueueHumanAssistanceEmail } from "./meta.human-assistance-email.js";
 import { pool } from "../../config/db.js";
 import {
-  generateAiReply,
+  generateAiReply, reviewContact,
   updateGlobalReservationContextForHandoff,
 } from "../ai/ai.service.js";
 import { globalAssistantWelcome } from "../ai/ai.guest-rules.js";
 import { isOpeningGreetingOnly } from "../ai/ai.pricing.js";
 import {
   HUMAN_ASSISTANCE_OFFER, HUMAN_ASSISTANCE_REPLY, SPECIFIC_INQUIRY_REPLY,
-  contactIntent, isHumanContactConfirmation, isContinueWithAiConfirmation,
+  isHumanContactConfirmation, isContinueWithAiConfirmation,
   isReservationContactRequest, reservationChoiceOffer, reservationContinueReply, reservationChoiceAction,
 } from "../ai/ai.human-assistance.js";
 import {
@@ -1644,6 +1645,17 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
     LIMIT 1`,[message.channel,message.externalUserId,incomingId]);
   return newer.rows.length>0;
 }
+// A withdrawal may arrive while the independent review is running.
+// Limit the read to newer messages belonging to this chat.
+export async function contactWithdrawn(message,incomingId,db=pool) {
+  const {rows}=await db.query(
+    "SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
+    "AND direction='incoming' AND author='client' AND message_type='text' ORDER BY id DESC LIMIT 12",
+    [message.channel,message.externalUserId,incomingId]);
+  return rows.some(({content})=>contactIntent(content).kind==="decline" ||
+    isContinueWithAiConfirmation(content) || /^\s*(?:1|cancelar|no|mejor no)[.!]?\s*$/i.test(content));
+}
+
 export async function hasFollowingStayFragment(message,incomingId,db=pool) {
   if(!incomingId || message.messageType!=="text" || !isStayFactFragment(message.text)) return false;
   const next=await db.query(`SELECT n.content,n.message_type FROM public.meta_messages i
@@ -1669,6 +1681,7 @@ export async function processMetaMessage(message, overrides = {}) {
     updateHandoffContext: overrides.updateHandoffContext ?? updateGlobalReservationContextForHandoff,
     loadHistory: overrides.loadHistory ?? getRecentConversationHistory,
     generateReply: overrides.generateReply ?? generateAiReply,
+    reviewContact: overrides.reviewContact ?? reviewContact,
     isFirstMetaIncomingMessage: overrides.isFirstMetaIncomingMessage ??
       (mockedPersistence ? async () => false : isFirstMetaIncomingMessage),
     sendReply: overrides.sendReply ?? sendMetaReply,
@@ -1829,6 +1842,11 @@ export async function processMetaMessage(message, overrides = {}) {
         await dependencies.complete(message);
         return {status:"handoff_active"};
       }
+      if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn) &&
+          await (overrides.contactWithdrawn ?? contactWithdrawn)(message,incomingId,dependencies.db)){
+        await dependencies.complete(message);
+        return {status:"contact_withdrawn"};
+      }
       await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
       await dependencies.setHandoff(message.channel, message.externalUserId, true);
       confirmingHumanRequest = true;
@@ -1838,11 +1856,31 @@ export async function processMetaMessage(message, overrides = {}) {
       return {status:"handoff_requested",reason};
     };
     let policies;
-    const intent = contactIntent(message.text);
+    let intent = contactIntent(message.text);
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
-      const choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
-      const direct = choice === "human" || (choice === null && intent.authorized);
+      let choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
+      if(choice==="human" && intent.kind==="decline")choice="ai";
+      if(choice==="human" && intent.kind==="information")choice="clarify";
+      const selectedAdvisor = choice==="human" && /^\s*(?:(?:opci[oó]n|option|op[cç][aã]o)\s+)?2(?: por favor)?[.!]?\s*$/i.test(message.text);
+      const candidate = choice==="human" || (!choice && intent.authorized);
+      // A numbered answer is scoped to the immediately preceding menu.
+      // For free text, neither a keyword nor the model alone may notify staff.
+      if(consultationEnabled() && candidate && !selectedAdvisor){
+        let verdict="unclear";
+        try {
+          verdict=await dependencies.reviewContact({message:message.text,channel:message.channel,
+            externalUserId:message.externalUserId,afterMenu:choice==="human"});
+        }catch{
+          console.warn("No se pudo comprobar la intención de contacto.");
+        }
+        if(verdict!=="request" || intent.kind==="decline"){
+          const refused=verdict==="decline" || intent.kind==="decline";
+          intent={kind:refused?"decline":"unclear",authorized:false};
+          choice=refused?"ai":"clarify";
+        }
+      }
+      const direct = choice==="human" || (choice===null && intent.authorized);
       const declinedContact = intent.kind==="decline" && /asesor|recepci[oó]n|contact|transf|comuni|deriv|llam|pasen|pases|escrib/i.test(message.text);
       const onlyContact = declinedContact && !/tarifa|precio|cu[aá]nto|foto|habitaci|servicio|noche|adulto|persona[s]?\b|ubicaci/i.test(message.text);
       // Check explicit special stays even when the guest also requests staff.

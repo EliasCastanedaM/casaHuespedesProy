@@ -27,6 +27,39 @@ const turn=(message,history,config=policies,respond=offline)=>generateConsultati
   channel:"whatsapp",externalUserId:"offline",message,history,now
 },{loadCatalog:async()=>catalog,loadPolicies:async()=>config,loadServices:async()=>[],respond});
 const cases=[
+ ["No hace falta que me llame un asesor, gracias", "auto"],
+ ["Quería hablar con un asesor, pero ya no, gracias", "auto"],
+ ["¿Es posible reservar sin que me llame un asesor?", "auto"],
+ ["Por favor eviten que me contacte una persona", "auto"],
+ ["¿Cómo se pide hablar con recepción?", "auto"],
+ ["¿Puedo saber cuánto tardan en pasarme con un asesor?", "auto"],
+ ["No autorizo que me contacten de recepción", "auto"],
+ ["Pásame con un asesor, mejor no, sigo contigo", "auto"],
+ ["Quiero comunicarme con la encargada", "guest"],
+ ["¿Podrían ponerme en contacto con recepción?", "guest"],
+ ["Llámeme por favor, quiero hablar con un asesor", "guest"],
+ ["Que alguien de recepción me escriba por favor", "guest"],
+ ["Me pueden derivar con una asesora por favor", "guest"],
+ ["Quisiera conversar con la dueña", "guest"],
+ ["¿Me contactan con el encargado?", "guest"],
+ ["Por favor, necesito atención personalizada", "guest"],
+ ["Quiero reservar para cuatro parejas", "auto"],
+ ["Quiero reservar para dos parejas y cuatro niños", "auto"],
+ ["Quiero reservar para 10 personas, al final seremos 8", "auto"],
+ ["Quiero reservar para 10 personas, cambio de planes, solo 5", "auto"],
+ ["Quiero reservar por cinco noches para siete personas", "auto"],
+ ["Quiero reservar para 8 en total, entre ellos dos bebés", "auto"],
+ ["Quiero reservar para 8 adultos y dos perros", "auto"],
+ ["Quiero reservar para 9 huéspedes, en realidad viajamos 7", "auto"],
+ ["Quiero reservar para tres parejas y tres niños", "special"],
+ ["Quiero reservar para 2 adultos y 4 parejas", "special"],
+ ["Quiero reservar para 8 adultos más mi hija", "special"],
+ ["Quiero reservar para ocho adultos y una bebé de meses", "special"],
+ ["Quiero reservar para 5 adultos con cuatro menores", "special"],
+ ["Quiero reservar para 7 personas y otras dos personas más", "special"],
+ ["Quiero reservar para dos personas durante 6 noches", "special"],
+ ["Quiero reservar para 2, ahora seremos 10 personas", "special"],
+
  ["No me transfieras con un asesor, gracias", "auto"],
  ["Por ahora no quisiera hablar con recepción", "auto"],
  ["¿Hablar con un asesor tiene algún costo?", "auto"],
@@ -128,7 +161,7 @@ const cases=[
 ];
 
 for (const channel of ["whatsapp","instagram","facebook"]) {
-  test(channel+" · 96 decisiones de atención con avisos simulados",async t=>{
+  test(channel+" · 128 decisiones de atención con avisos simulados",async t=>{
     const old=process.env.CHP_CONSULTATION_ONLY;
     process.env.CHP_CONSULTATION_ONLY="true";
     t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
@@ -136,7 +169,7 @@ for (const channel of ["whatsapp","instagram","facebook"]) {
       let manual=false,alerts=0;
       const sent=[];
       const result=await processMetaMessage({channel,externalUserId:"offline",messageId:"example",messageType:"text",text},{
-        claim:async()=>({id:1}),getHandoff:async()=>manual,setHandoff:async(_c,_u,value)=>{manual=value;},
+        reviewContact:async()=>"request",claim:async()=>({id:1}),getHandoff:async()=>manual,setHandoff:async(_c,_u,value)=>{manual=value;},
         loadHistory:async()=>[],loadPolicies:async()=>policies,notifyHumanAssistance:async()=>alerts++,
         generateReply:async()=>({mode:"consultation_information",reply:"Información del hotel."}),
         sendReply:async(_,reply)=>{sent.push(reply);return {messages:[{id:"mock"}]};},
