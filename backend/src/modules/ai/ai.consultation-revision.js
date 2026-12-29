@@ -13,7 +13,13 @@ const normalized=s=>String(s).normalize("NFD").replace(/[\u0300-\u036f¿?¡!.,]/
 const day=86400000;
 
 function duration(message) {
-  const match=normalized(message).match(/^(?:y |mejor |si fueran |por |para )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?( mas)?$/);
+  const text=normalized(message).replace(/\s+/g," ").replace(/ por favor$/,"");
+  const extra=text.match(/^(?:y )?(?:(?:agrega|suma|anade|aumenta)(?:me)? |otras? )(?:(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) )?noches?(?: mas| adicionales?)?$/);
+  if(extra && (extra[1] || /\botra noche\b/.test(text))){
+    const n=Number(extra[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(extra[1]||"una");
+    return n>0 ? {n,add:true} : null;
+  }
+  const match=text.replace(/ adicionales?$/," mas").match(/^(?:y |mejor |si fueran |por |para )*(\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete) noches?( mas)?$/);
   if(!match)return null;
   const n=Number(match[1])||["","una","dos","tres","cuatro","cinco","seis","siete"].indexOf(match[1]);
   return n>0 ? {n,add:Boolean(match[2])} : null;
@@ -51,6 +57,7 @@ function roomOptions(raw,dates,rates) {
 
 function groupOptions(raw,dates,catalog,policies) {
   const first=raw.split("\n\n")[1];
+  if(!first)return null;
   const rooms=[...first.matchAll(/\(adultos: (\d+)(?:, edades: (\d+(?:, \d+)*))?/g)];
   if(!rooms.length)return null;
   const adults=rooms.reduce((n,r)=>n+Number(r[1]),0);
@@ -61,6 +68,27 @@ function groupOptions(raw,dates,catalog,policies) {
   const facts={...dates,adults,ages,pets};
   // Require a complete round trip against today's catalog, including the
   // distribution of children, supplements and any sharing conditions.
+  // A selected option is stored in delivered assistant history, scoped to
+  // this chat. Rebuild it from current policies even after a process restart.
+  if(!raw.includes("\n\n2. Alternativa\n")){
+    const names=first.split("\n").filter(line=>line.includes(" (adultos:"))
+      .map(line=>line.replace(/^(?:1\.|\+) /,"").split(" (adultos:")[0]);
+    const requested=names.map(name=>catalog.find(c=>c.name===name)?.slug);
+    if(requested.length!==rooms.length || requested.some(x=>!x))return null;
+    const state={...facts,requested,roomCount:requested.length,
+      shareYoung:first.includes("Compartiendo cama con sus padres") || false,
+      parentsShare:first.includes("dos padres comparten")};
+    const key=[...requested].sort().join("+");
+    for(const separateBeds of [false,true]){
+      const plan=planParty({...state,separateBeds},catalog,policies);
+      const match=plan.plans?.find(p=>p.key===key && !p.conditional);
+      if(!match)continue;
+      const rendered=describeParty({...plan,plans:[match]});
+      if(raw===rendered || raw===withAssistantEmoji(rendered))
+        return {facts:{...state,separateBeds},plans:[match]};
+    }
+    return null;
+  }
   const unmatched=raw.startsWith("La preferencia indicada");
   const preferences=unmatched ? catalog.map(r=>[r.slug]) : [[],...catalog.filter(r=>first.includes(r.name+" (adultos:")).map(r=>[r.slug])];
   for(const requested of preferences)for(const separateBeds of [false,true]){
@@ -83,7 +111,7 @@ export function quoteChoice({message,history,lang,today,catalog,rates,policies})
   const {raw,change}=turn;
   let index=turn.index;
   const group=/^(?:Opciones de alojamiento|La preferencia indicada no cubre al grupo)/.test(raw)
-    && raw.includes("\n\n2. Alternativa\n");
+    && raw.includes("\n\n1. ");
   const room=raw.startsWith("Estimado de alojamiento · ");
   if(!group&&!room)return null;
   const range=raw.split("\n")[0].match(/(\d\d\/\d\d\/\d{4}) – (\d\d\/\d\d\/\d{4})/);
@@ -107,6 +135,7 @@ export function quoteChoice({message,history,lang,today,catalog,rates,policies})
     if(matches.length!==1)return info(question);
     index=matches[0];
   }
+  if(party && party.plans.length===1 && index==null)index=0;
   if(index==null && (party || options.length===2))return info(question);
   if(room){
     if(options.length>2)return info("¿Qué categoría de habitación quieres recalcular?");
@@ -114,11 +143,11 @@ export function quoteChoice({message,history,lang,today,catalog,rates,policies})
     return {...info(result),estimated:true};
   }
   const chosen=party.plans[index];
-  if((accept || decline) && !chosen?.conditional)return info(refresh);
+  if(!chosen || ((accept || decline) && !chosen.conditional))return info(refresh);
   if(decline)return info(describeParty(planParty({...revised,shareYoung:false},catalog,policies)));
   if(chosen.conditional && !accept)return info(sharing);
   const requested=chosen.rooms.map(r=>r.slug);
-  const updated=planParty({...revised,shareYoung:accept||null,requested,roomCount:requested.length},catalog,policies);
+  const updated=planParty({...revised,shareYoung:accept||revised.shareYoung,requested,roomCount:requested.length},catalog,policies);
   const matching=updated.plans?.find(p=>p.key===chosen.key&&!p.conditional);
   if(!matching)return info(refresh);
   return {...info(describeParty({...updated,plans:[matching]})),estimated:true};

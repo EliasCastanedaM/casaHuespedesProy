@@ -14,25 +14,48 @@ function normalize(value) {
     .toLowerCase().replace(/[¿?¡!.,;:]/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// A mention of a person is not an instruction. Keep the kind of speech act
+// separate from authorization, including when the last turn was a menu.
+export function contactIntent(message) {
+  const text=normalize(String(message||"").replace(/^\s*¿?sí(?=\s|,|$)/iu,"afirmativo").replace(/^\s*si\s*,/i,"afirmativo,"))
+    .replace(/\b(?:administrador[ae]?|duen[ao]|encargad[ao])\b/g,"encargado")
+    .replace(/\b(?:asesora?|asistente|agente) virtual\b/g,"bot")
+    .replace(/\bno (?:quiero|necesito) (?:el |la |un |una )?(?:bot|ia)\b/g,"");
+  const decision=kind=>({kind,authorized:kind==="request"});
+  const refusal=/\b(?:no (?:busco |estoy interesad[oa] |voy a |quisieramos |queremos |vamos a |me |nos |quiero (?!reservar\b)|quisiera |deseo |necesito |prefiero |hace falta |es necesario |acepto |autorizo |gracias|por ahora)|sin (?:que |hablar|contacto|asesor|atencion)|prefiero (?:seguir|continuar) contigo|tampoco me |no human|pas de conseiller|nao (?:quero|preciso)|ne veux pas|do not |don't )/;
+  if(refusal.test(text) || /\b(?:no|tampoco) (?:por favor )?(?:contact|llam|escrib|pas|deriv|transf|comuni)\w*/.test(text))return decision("decline");
+
+  const staff=/\b(?:asesora?|recepcion(?:ista)?|encargado|pepe|persona(?: real)?|human[oa]|agente|alguien|atencion (?:personal(?:izada)?|humana))\b/;
+  const inquiry=/\b(?:horarios?|a que hora|cuanto (?:tarda|demora|cuesta|cobra)|es (?:gratis|obligatorio|necesario)|(?:tiene|hay|algun) (?:algun )?(?:costo|cargo)|como (?:funciona|lo solicito|se solicita|(?:puedo )?(?:hablar|contactar))|si (?:necesito|quisiera|quiero) hablar|solo (?:consulto|pregunto|preguntaba|queria saber|quiero saber)|(?:hay|tienen|existe) (?:una? )?(?:asesora?|agente|recepcionista)|(?:puedo|podria) hablar .{0,35}(?:manana|mas tarde))\b/;
+  const transfer=/\b(?:pas(?:a|en)me|comuni(?:ca|quen)me|deriv(?:a|en)me|transfier(?:e|an)me|me (?:pasa[ns]?|comunica[ns]?|deriva[ns]?|transfiere[ns]?)|(?:me )?(?:puede[ns]?|podria[ns]?) (?:pasar|comunicar|derivar|transferir)(?:me)?) (?:a |con )?(?:una? |el |la )?(?:asesora?|recepcion(?:ista)?|encargad[ao]|alguien|persona|humano|agente)\b/;
+  const callback=/\bque (?:me|nos) (?:llame|escriba|contacte|atienda)n? (?:de |desde )?(?:una? |el |la )?(?:asesora?|recepcion|persona|alguien|humano|encargad[ao])\b/;
+  if(foreignRequest(text))return decision("request");
+  if(staff.test(text)){
+    if(inquiry.test(text) || /\b(?:cuanto vale|es posible saber|pregunto si|que significa|cuantos|como es|que hace|si algun dia|si quisiera|(?:quisiera|quiero|necesito) saber si|si (?:pido|solicito)|que pasa si|es necesario|hay que)\b/.test(text))return decision("information");
+    if(/\b(?:pasame|dame|comparteme) (?:el )?(?:numero|contacto|telefono) de pepe\b/.test(text))return decision("request");
+    if(transfer.test(text) || callback.test(text))return decision("request");
+    if(/(?:^|^(?:hola |por favor )|(?:quiero|quisiera|deseo|necesito|prefiero|puedo|podria|podemos|queremos|me gustaria|busco) )\b(?:hablar|comunicarme|contactar|conversar) (?:directamente )?(?:con |a |al )(?:una? |el |la )?(?:asesora?|persona|humano|agente|recepcion(?:ista)?|encargado|alguien|pepe)\b/.test(text))
+      return decision("request");
+    if(/^(?:una? |el |la )?(?:asesora? personal|atencion personal(?:izada)?|atencion humana|agente humano)(?: por favor)?$/.test(text))
+      return decision("request");
+    if(/^(?:mejor |prefiero )?con (?:una? |el |la )?(?:asesora?|persona|humano|agente|recepcionista)(?: por favor| porfa)?$/.test(text))return decision("request");
+    if(/\b(?:quiero|quisiera|necesito|deseo|prefiero|me gustaria|podria atenderme) (?:ayuda de )?(?:una? |el |la |al )?(?:asesora?|agente|atencion humana|atencion personal|humano|persona|recepcionista|encargado|pepe)\b/.test(text))return decision("request");
+    if(/^(?:una? )?(?:asesora?|persona|humano|agente|recepcion(?:ista)?)(?: por favor)?$/.test(text))return decision("request");
+    if(/\b(?:asesora?|recepcionista|atencion humana|agente humano)\b/.test(text))return decision("unclear");
+    return decision("none");
+  }
+  return decision("none");
+}
+
 export function isHumanAssistanceRequest(message) {
-  const text = normalize(message);
-  if (/^(?:(?:quiero|prefiero|deseo) )?(?:seguir |continuar |hablar )?(?:con )?(?:el |un )?(?:asesor|asistente) virtual(?: por favor)?$/.test(text)) return false;
-  if (/\b(?:no (?:quiero|necesito|deseo|busco|prefiero|me interesa)|sin|nao (?:quero|preciso)|(?:don't|do not) (?:want|need)|ne veux pas)\b.{0,36}\b(?:atencion humana|atencion personal(?:izada)?|human[oa]?|asesor|agente|recepcion(?:ista)?|persona|pessoa|personne|agent|personal|alguien|pepe)\b/.test(text)
-      && !/\bno (?:quiero|necesito) (?:la |una )?(?:ia|bot|asistente virtual)\b/.test(text)) return false;
-  if (/^no (?:quiero|necesito|deseo|busco)\s+(?:(?:hablar con|contactar a)\s+)?(?:(?:un|una|el|la|al)\s+)?(?:humano|asesor|persona|recepcionista)\b/.test(text)) return false;
-  if (/\b(?:no (?:me )?(?:pases|derives|comuniques)|no (?:hace falta|es necesario)|no human (?:help|support)|pas de conseiller)\b/.test(text)) return false;
-  if (/^(?:mejor |prefiero )?con (?:un |una |el |la )?(?:asesora?|persona|humano|agente|recepcionista)(?: por favor| porfa)?$/.test(text)) return true;
+  return contactIntent(message).authorized;
+}
+
+function foreignRequest(text) {
   return [
-    /\b(?:pasame|comunicame|derivame|transfiereme)\s+(?:a |con )?(?:un |una |la |el )?(?:persona|humano|asesora?|recepcion|agente)\b/,
-    /\b(?:hablar|comunicar(?:me)?|contactar(?:me)?|llamar)\b.{0,40}\b(?:persona|personal|alguien|humano|asesor[a]?|agente|recepcion(?:ista)?|administrador|dueno|pepe)\b/,
-    /\b(?:asesor|agente|atencion|soporte)\s+(?:human[oa]|personal(?:izada)?)\b/,
-    /\b(?:necesito|quiero|prefiero|quisiera|deseo|me gustaria)\s+(?:que me atienda\s+)?(?:(?:un|una|el|la|al)\s+)?(?:persona|humano|asesora?|agente|recepcion(?:ista)?|administrador|dueno|pepe)\b/,
-    /\bnecesito\s+ayuda\s+de\s+(?:una\s+)?persona\b/,
-    /^(?:un )?(?:asesora?|agente|humano|recepcion(?:ista)?)(?: por favor)?$/,
-    /\b(?:numero|contacto|telefono)\b.{0,35}\b(?:pepe|dueno|asesor|humano|persona)\b/,
     /\b(?:i need|i want|i would like) (?:a |an )?(?:human|agent|real person)\b/,
     /\b(?:talk|speak|contact)\b.{0,35}\b(?:human|person|someone|owner|agent)\b/,
-    /\b(?:human agent|human support|real person)\b/,
+    /^(?:human agent|human support|real person)(?: please)?$/,
     /\b(?:falar|parler)\b.{0,35}\b(?:pessoa|humano|personne|quelqu'un|recepcao|reception|conseiller|atendente)\b/,
   ].some((pattern) => pattern.test(text));
 }
@@ -81,7 +104,7 @@ export const reservationContinueReply = (lang="es") => ({
 
 export function isReservationContactRequest(message) {
   const t=normalize(message);
-  if (!t || t.length>320 || /\b(?:no (?:quiero|deseo|necesito)|sin reservar|solo (?:consulto|quiero informacion)|dont want|do not want|nao quero|ne veux pas|vuelos?|pasajes?|restaurantes?|mesas?|taxis?|citas?|entradas?|tesis|tareas?|programacion)\b/.test(t)) return false;
+  if (!t || t.length>320 || /\b(?:no (?:quiero|deseo|necesito)|sin reservar|solo (?:consulto|quiero informacion)|dont want|do not want|nao (?:quero|preciso)|ne veux pas|vuelos?|pasajes?|restaurantes?|mesas?|taxis?|citas?|entradas?|tesis|tareas?|programacion)\b/.test(t)) return false;
   // Answer ordinary or compound price/service questions through the advisor.
   if (/\b(?:precio[s]?|tarifa[s]?|cuanto|costo[s]?|fotos?|desayuno|mascotas?|servicios?|prices?|rates?|how much|combien|tarifs?|quanto|precos?)\b/.test(t)) return false;
   const question=t.replace(/^(?:hola |buen[ao]s (?:dias|tardes|noches) )+/, "")

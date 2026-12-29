@@ -73,8 +73,11 @@ export function explicitExcess(message, limits) {
     .replace(/\bcada un[ao]\b/g,"cada familia")
     .replace(/\b(?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>w==="un"||w==="una"?1:words.indexOf(w));
   text=text.replace(/\b(?:mi|nuestro|nuestra) (bebe|hijo|hija)\b/g,"1 $1")
-    .replace(/\b(?:solo )?vamos (?:a ser )?(\d+)(?=[.!?,]*$| personas?\b| adultos?\b)/g,"somos $1")
+    .replace(/\b(?:solo )?(?:vamos|iremos|viajaremos|llegaremos|asistiremos) (?:a ser )?(\d+)(?=[.!?,]*$| personas?\b| adultos?\b)/g,"somos $1")
     .replace(/\b(\d+) (?:familias|grupos) de (\d+) personas cada (?:familia|grupo)\b/g,(_,groups,size)=>Number(groups)*Number(size)+" personas");
+  // Convert units before resolving corrections. Ages are not guest counts.
+  text=text.replace(/\b(\d+) parejas?\b/g,(_,n)=>2*Number(n)+" adultos")
+    .replace(/\b(\d+) mayores\b(?! de \d)/g,"$1 adultos");
   // Keep hotel facts before a separate request for transport or a restaurant.
   text = text.split(/\s+(?:y |tambien |ademas )(?:tambien )?(?:necesito|quiero|busco|quisiera|deseo) (?:1 |el )?(?:taxi|vuelo|pasaje|restaurante|mesa)\b/)[0];
   // Replace the corrected dimension, not the entire stay. A change in headcount

@@ -11,6 +11,15 @@ test("distingue una solicitud humana de una consulta al asesor virtual",()=>{
 });
 
 const cases=[
+  ["Necesito hablar con la administradora","guest"],
+  ["¿Qué hace el asesor personal?",false],
+  ["No me pongas en contacto con un asesor personal",false],
+  ["¿Hablar con un asesor tiene algún costo?",false],
+  ["Si quiero hablar con un asesor, ¿cómo lo solicito?",false],
+  ["¿Me pasan con una persona, por favor?","guest"],
+  ["Sí, quiero hablar con un asesor","guest"],
+  ["No estoy interesado en hablar con recepción",false],
+  ["Quiero reservar para 10 personas pero no me contacten",false],
   ["Quiero hablar con el asesor virtual para conocer precios",false],
   ["Quiero hablar con el asesor virtual para una persona",false],
   ["No me contacten todavía, solo quería saber si hay un asesor personal",false],
@@ -40,9 +49,10 @@ for(const channel of ["whatsapp","instagram","facebook"]){
           recordOutgoing:async(_,out)=>({...out,status:"sent"}),
           complete:async()=>{},release:async()=>{},sleep:async()=>{}
         });
-        assert.equal(manual,special,text);
+        assert.equal(manual,Boolean(special),text);
         assert.deepEqual(alerts,special?[901]:[],text);
-        if(special){
+        if(special==="guest")assert.equal(result.reason,"guest_request");
+        else if(special){
           assert.equal(result.reason,"special_stay");
           assert.match(sent[0],/propuesta personalizada/);
           assert.doesNotMatch(sent[0],/S\/|disponibilidad/);

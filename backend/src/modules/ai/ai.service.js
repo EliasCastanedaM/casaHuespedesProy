@@ -7,7 +7,7 @@ import {isOpeningGreetingOnly} from "./ai.pricing.js";
 import {guestLanguage, localized} from "./guest-language.js";
 import { consultationEnabled, catalogRates, referenceRateReply, seaViewReferenceReply, seaViewInquiry, directManualIntent, manualConsultation, CONSULTATION_WELCOME, CONSULTATION_SCHEMA, consultationPrompt } from "./ai.consultation.js";
 import { pilotEnabled, pilotCommercialReply } from "./ai.whatsapp-commercial-pilot.js";
-import { isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
+import { contactIntent, reservationChoiceOffer, isConversationPresenceCheck, PRESENCE_REPLY } from "./ai.human-assistance.js";
 import { currentQa, prepareQaCall, finishQaCall, blockQaAction, qaRequestOptions } from './ai.qa-context.js';
 import { answerGuestRequests, REQUEST_PLAN_SCHEMA, REQUEST_PLAN_PROMPT, formatRoomComparison, isRoomComparison } from './ai.requests.js';
 import { isRoomComparisonFollowup, isInlineRoomFollowup, resolveRoomComparison, followsRoomInformation } from './ai.room-followup.js';
@@ -1022,6 +1022,11 @@ export async function generateConsultationReply({channel,externalUserId,message,
     if(!Object.hasOwn(parsed,"stay") || typeof parsed.handoff!=="boolean")throw Error("Invalid consultation reply");
     const stay=parsed.stay;
     const review=reviewStay(stay);
+    // Semantic inference can offer a choice, never authorize a notification.
+    const contact=contactIntent(message);
+    if(!review && !stay && ["none","unclear"].includes(contact.kind) &&
+       ["request","unclear"].includes(parsed.contactIntent))
+      return {reply:reservationChoiceOffer(lang),mode:"consultation_information",responseId:null,deterministic:false};
     if(review)return review;
     const group=stay && (stay.adults!=null || stay.ages===null || stay.ages?.length || stay.pets || !stay.options?.length);
     let estimate;

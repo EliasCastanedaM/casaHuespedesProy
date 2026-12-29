@@ -27,6 +27,39 @@ const turn=(message,history,config=policies,respond=offline)=>generateConsultati
   channel:"whatsapp",externalUserId:"offline",message,history,now
 },{loadCatalog:async()=>catalog,loadPolicies:async()=>config,loadServices:async()=>[],respond});
 const cases=[
+ ["No me transfieras con un asesor, gracias", "auto"],
+ ["Por ahora no quisiera hablar con recepción", "auto"],
+ ["¿Hablar con un asesor tiene algún costo?", "auto"],
+ ["¿Puedo seguir aquí sin hablar con un asesor?", "auto"],
+ ["Me explicas cómo funciona la atención humana", "auto"],
+ ["No quiero que me llamen, solo necesito las tarifas", "auto"],
+ ["¿En qué horario responde el asesor personal?", "auto"],
+ ["No me pongas en contacto con un asesor personal", "auto"],
+ ["Quiero hablar con alguien de recepción ahora", "guest"],
+ ["Que me llame un asesor, por favor", "guest"],
+ ["¿Me pasan con una persona, por favor?", "guest"],
+ ["Me gustaría que me atienda alguien de recepción", "guest"],
+ ["Derívenme a recepción por favor", "guest"],
+ ["Quisiera que me escriba un asesor", "guest"],
+ ["¿Puedo hablar con el encargado del hotel?", "guest"],
+ ["Necesito que me atienda una persona", "guest"],
+ ["Quiero reservar para 5 adultos y 3 menores", "auto"],
+ ["Quiero reservar para 10 personas, mejor dicho somos 7", "auto"],
+ ["Quiero reservar para 8, incluyendo a mi bebé", "auto"],
+ ["Quiero reservar por siete noches, perdón, por cuatro noches", "auto"],
+ ["Quiero reservar para 2 personas del 31 de diciembre al 5 de enero", "auto"],
+ ["Quiero reservar para 9 personas, al final iremos 6", "auto"],
+ ["Quiero reservar para tres parejas y dos niños", "auto"],
+ ["Quiero reservar para 8 personas y una mascota", "auto"],
+ ["Quiero reservar para 4 parejas y un niño", "special"],
+ ["Quiero reservar para 7 adultos, mi hija y mi bebé", "special"],
+ ["Quiero reservar para tres familias de tres personas cada una", "special"],
+ ["Quiero reservar para 8 mayores y un menor", "special"],
+ ["Quiero reservar del 31 de diciembre al 6 de enero", "special"],
+ ["Quiero reservar para 6 adultos y 3 niños", "special"],
+ ["Quiero reservar por una semana para dos", "special"],
+ ["Quiero reservar para 7, corrijo, al final iremos 9", "special"],
+
  ["¿Cuánto tarda en responder un asesor personal?", "auto"],
  ["¿Es gratis hablar con un asesor?", "auto"],
  ["Solo quiero información, no me pasen con ningún asesor personal", "auto"],
@@ -95,7 +128,7 @@ const cases=[
 ];
 
 for (const channel of ["whatsapp","instagram","facebook"]) {
-  test(channel+" · 64 decisiones de atención con avisos simulados",async t=>{
+  test(channel+" · 96 decisiones de atención con avisos simulados",async t=>{
     const old=process.env.CHP_CONSULTATION_ONLY;
     process.env.CHP_CONSULTATION_ONLY="true";
     t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
@@ -197,6 +230,13 @@ test("al ampliar noches conserva mascotas y admite el nombre y el ordinal de la 
   for(const choice of ["la triple","la primera opción","1"]){
     const next=await turn(choice,history,config);
     assert.match(next.reply,/S\/ 840/);
+    // Only persisted output is available on the next worker.
+    const persisted=[assistant(next.reply)];
+    const more=await turn("¿Y otra noche más?",persisted,config);
+    assert.match(more.reply,/S\/ 1120/);
+    assert.match(more.reply,/04\/01\/2027/);
+    assert.equal((await turn("Suma dos noches",[assistant(more.reply)],config)).mode,"special_stay");
+    assert.doesNotMatch((await turn("¿Y otra noche más?",[assistant(next.reply.replace("840","999"))],config)).reply,/S\//);
     assert.match(next.reply,/Mascotas .*× 2 · 3 × S\/ 40/);
   }
   const changed={...config,mascotas:{...config.mascotas,config:{amount_pen:40,charge_frequency:"pet_per_night"}}};
@@ -225,4 +265,15 @@ test("ofrece atención humana sin afirmar disponibilidad ni contactar a recepci�
       assert.match(sent[0],/2. Hablar con un asesor personal/);
     }
   }
+});
+
+test("la inferencia semántica solo ofrece opciones y nunca concede permiso",async()=>{
+  const result=await turn("¿Podrían orientarme sobre el hospedaje?",[client("Hola")],policies,
+    async(req,meta)=>{
+      if(meta.operation==="scope_classifier")return {output_text:"HOTEL"};
+      assert.ok(req.text.format.schema.required.includes("contactIntent"));
+      return {output_text:JSON.stringify({contactIntent:"request",stay:null,handoff:true})};
+    });
+  assert.equal(result.mode,"consultation_information");
+  assert.match(result.reply,/2. Hablar con un asesor personal/);
 });
