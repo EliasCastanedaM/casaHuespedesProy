@@ -156,3 +156,80 @@ test("un turno ambiguo, multimedia o un lote incompleto suspende el aviso anteri
   assert.equal(await check([{...ok,message_type:"audio"}]),true);
   assert.equal(await check(Array(13).fill(ok)),true);
 });
+
+import {pendingContact} from "../src/modules/meta/meta.service.js";
+import {loadHumanAssistanceEmail} from "../src/modules/meta/meta.human-assistance-email.js";
+
+const sequences={
+stop:['Me arrepentí','Ya conseguí ayuda','No lo hagas todavía','No le digas nada al encargado','Ya quedó resuelto','Olvida lo anterior','No hace falta avisar','No quiero que le escribas','Al final no','Ya no es necesario','De momento prefiero que no','Dejémoslo ahí'],
+keep:['Mi nombre es Carlos','Soy María López','Me llamo José Luis','Mi nombre es Ana, gracias','Mi teléfono es 900000000','Por WhatsApp por favor','Después de las 4 por favor','Es para el sábado','Es para hoy','Es para dos personas','Somos dos adultos','Por favor que me escriban'],
+pause:['Espera un poquito','Un momento por favor','No sé','No estoy segura','Lo voy a pensar','Déjame pensarlo','Tengo una duda antes','Tal vez'],
+special:['Soy Ana','Del 3 al 5 de febrero','Son 3 noches','Somos 6 adultos y 3 niños','Mi nombre es Ana','Mi celular es 900000000','Los niños tienen 5 y 8 años','Llegamos el viernes'],
+revise:['Perdón, al final somos 4 personas','Somos 6, me equivoqué','Bajamos a 7 huéspedes','Corrijo, 5 adultos']
+};
+
+for(const channel of ["whatsapp","instagram","facebook"]){
+  test(channel+" · mantiene los datos, respeta las retiradas y verifica el aviso final",async t=>{
+    const old=process.env.CHP_CONSULTATION_ONLY;
+    process.env.CHP_CONSULTATION_ONLY="true";
+    t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
+    const request="Quisiera hablar con una asesora";
+    const group="Quiero reservar para 9 personas";
+    async function exercise(text,later=[],history=[]){
+      const events=[],sent=[];
+      const rows=later.map((content,i)=>({content,id:51+i,message_type:"text",author:"client"}));
+      const result=await processMetaMessage({channel,externalUserId:"synthetic",messageId:"test",messageType:"text",text},{
+        claim:async()=>({id:50}),getHandoff:async()=>false,loadHistory:async()=>history,
+        loadPolicies:async()=>({grupos_8:{review_status:"verified",config:{max_regular_guests:8,max_regular_nights:5}}}),
+        reviewContact:async()=>"request",
+        pendingContact:async(m,id)=>pendingContact(m,id,{query:async(_,args)=>{
+          assert.deepEqual(args,[channel,"synthetic",50]);return {rows};
+        }}),
+        notifyHumanAssistance:async(_,id)=>events.push(id),
+        setHandoff:async()=>events.push("manual"),
+        generateReply:async()=>({mode:"consultation_information",reply:"Información."}),
+        sendReply:async(_,reply)=>{sent.push(reply);return {messages:[{id:"mock"}]};},
+        recordOutgoing:async(_,out)=>({...out,status:"sent"}),complete:async()=>{},release:async()=>{},sleep:async()=>{}
+      });
+      return {events,sent,result};
+    }
+    for(const [kind,list] of Object.entries(sequences)){
+      const first=["special","revise"].includes(kind)?group:request;
+      for(const later of list){
+        const combined=await exercise(first+". "+later);
+        const separate=await exercise(first,[later]);
+        const expected=["keep","special"].includes(kind);
+        assert.deepEqual(combined.events,expected?[50,"manual"]:[],later);
+        if(kind==="special" && !separate.events.length){
+          // A full replacement composition is evaluated on the newer turn.
+          assert.equal(later,"Somos 6 adultos y 3 niños");
+          const next=await exercise(later,[],[{author:"client",content:first}]);
+          assert.deepEqual(next.events,[50,"manual"]);
+          assert.equal(next.result.reason,"special_stay");
+        }else{
+          assert.deepEqual(separate.events,expected?[51,"manual"]:[],later);
+          if(kind==="special")assert.equal(separate.result.reason,"special_stay");
+        }
+        if(kind==="pause"){
+          assert.deepEqual(combined.sent,[reservationChoiceOffer()],later);
+          const next=await exercise(later,[],[{author:"client",content:first}]);
+          assert.deepEqual(next.events,[]);
+          assert.deepEqual(next.sent,[reservationChoiceOffer()],later);
+        }
+      }
+    }
+    const details=["Soy María López","Por WhatsApp por favor","Después de las 4 por favor"];
+    const approved=await exercise(request,details);
+    assert.deepEqual(approved.events,[53,"manual"]);
+    const email=await loadHumanAssistanceEmail(approved.events[0],{query:async(_,args)=>{
+      assert.deepEqual(args,[53]);
+      return {rows:[request,...details].reverse().map(content=>({channel,content,direction:"incoming",external_user_id:"synthetic"}))};
+    }});
+    for(const part of [request,...details])assert.ok(email.html.includes(part),part);
+    for(const last of ["Me arrepentí","No avises","Tengo una duda antes","Soy Ana, mejor no","¿Para mañana?"]){
+      assert.deepEqual((await exercise(request,[...details,last])).events,[],last);
+    }
+    assert.equal((await exercise(request,["Somos 10 personas"])).result.reason,"special_stay");
+    assert.deepEqual((await exercise("Soy María López")).events,[]);
+  });
+}

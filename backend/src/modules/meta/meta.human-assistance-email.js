@@ -1,4 +1,5 @@
 import { isHumanAssistanceRequest, isHumanContactConfirmation } from "../ai/ai.human-assistance.js";
+import { contactIntent } from "../ai/ai.contact-intent.js";
 import { extractFacts } from "../availabilityInterest/interest.logic.js";
 const escapeHtml = (value) => String(value ?? "Sin datos")
   .replace(/[&<>"']/g, (char) => ({
@@ -19,11 +20,17 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
     !/^(hola|buenas|gracias|buenos días|buenas tardes)[.! ]*$/i.test(t));
   const latestQuestion = [...relevant].reverse().find(t => /[¿?]/.test(t)) ||
     relevant.at(-1) || "Pidió atención humana sin precisar otra consulta.";
+  // A follow-up (e.g. "por WhatsApp") must not replace the request in the email.
+  const requestIndex=guest.findLastIndex(text=>contactIntent(text).authorized ||
+    /\b(?:reservar|reserva|alojamiento|hospedaje)\b/i.test(text));
+  const hasDetails=requestIndex>=0 && requestIndex<guest.length-1;
   const summary = [
     details.length ? "Estadía mencionada: " + details.join(" · ") : "",
-    ...relevant.filter(t => t !== latestQuestion).slice(-2).map(t => "Huésped: " + t),
+    ...(!hasDetails ? relevant.filter(t => t !== latestQuestion).slice(-2) : [])
+      .map(t => "Huésped: " + t),
     ...recent.filter(m => m.direction === "outgoing").slice(-1).map(m => "Última respuesta: " + clean(m.content, 450)),
-    "Solicitud: " + (guest.at(-1) || "Atención humana"),
+    "Solicitud: " + (guest.at(requestIndex) || "Atención humana"),
+    ...(requestIndex<0 ? [] : guest.slice(requestIndex+1)).map(t=>"Dato posterior: "+t),
   ].filter(Boolean).join("\n");
   const phone = String(externalUserId ?? "").trim().replace(/^\+/, "");
   const validWhatsApp = channel === "whatsapp" && /^[1-9]\d{8,14}$/.test(phone);

@@ -72,7 +72,10 @@ export function explicitExcess(message, limits) {
     .replace(/\s+/g," ").trim()
     .replace(/\bcada un[ao]\b/g,"cada familia")
     .replace(/\b(?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,w=>w==="un"||w==="una"?1:words.indexOf(w));
-  text=text.replace(/\badulta(s?)\b/g,"adulto$1")
+  // A correction may follow its replacement number instead of preceding it.
+  text=text.replace(/\b(?:somos|seremos) (\d{1,2})(?: personas?| huespedes?)?[, ]+me equivoque\b/g,"corrijo $1 personas")
+    .replace(/\b(?:bajamos|subimos|aumentamos|reducimos el grupo) a (\d{1,2})(?: personas?| huespedes?)?(?=[.!?, ]*$| por \d+ noches?)/g,"corrijo $1 personas")
+    .replace(/\badulta(s?)\b/g,"adulto$1")
     .replace(/(?:,\s*|\s+)(?:y )?se (?:suma|agrega|une|anade)n? (\d+) (?=adultos?|personas?|huespedes?|nin[oa]s?|bebes?|menores?)/g," mas $1 ")
     .replace(/\by (\d+) (adultos?|personas?|huespedes?) (?:adicional(?:es)?|mas)\b/g,"mas $1 $2")
     .replace(/\b(somos|seremos|para|corrijo|perdon|finalmente|al final)([, ]+)(\d{1,2}) en total\b/g,"$1$2$3 personas")
