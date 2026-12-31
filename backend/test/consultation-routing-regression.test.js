@@ -126,6 +126,38 @@ const cases=[
  ["Quiero reservar por seis noches para dos personas", "special"],
  ["Quiero reservar para 9 personas y me gustaría recibir fotos", "special"],
 
+ ["¿Qué significa la opción hablar con un asesor?", "auto"],
+ ["No hace falta, ya hablé con recepción", "auto"],
+ ["Pásenme con una persona. Pensándolo bien, no hace falta", "auto"],
+ ["¿En qué momento conviene pedir un asesor?", "auto"],
+ ["Quiero un asesor pero no me contacten todavía", "auto"],
+ ["Si escribo «quiero hablar con un asesor», ¿qué sucede?", "auto"],
+ ["No quiero hablar con el bot ni con un asesor", "auto"],
+ ["Mejor sigo aquí. No envíen nada a recepción", "auto"],
+ ["Por favor comunícame con alguien del hotel", "guest"],
+ ["Quisiera que recepción me contacte hoy", "guest"],
+ ["¿Pueden pasarme con la persona encargada?", "guest"],
+ ["Quisiera que un asesor me escriba por este medio", "guest"],
+ ["Quiero hablar con alguien, ya no quiero el bot", "guest"],
+ ["En un inicio dije que no, pero ahora sí pásame con recepción", "guest"],
+ ["Prefiero atención humana, gracias", "guest"],
+ ["¿Me puedes poner en contacto con un asesor?", "guest"],
+ ["Quiero reservar para dos familias de cuatro personas cada una", "auto"],
+ ["Quiero reservar para 9, perdón, 8 personas en total", "auto"],
+ ["Quiero reservar del 31 de diciembre al 5 de enero para tres", "auto"],
+ ["Quiero reservar para cinco adultos y tres niños de 10 años", "auto"],
+ ["Quiero reservar para 10 personas, se bajaron 2, somos 8", "auto"],
+ ["Quiero reservar para 9 personas, pero solo vendremos 7", "auto"],
+ ["Quiero reservar para 8 personas en tres habitaciones", "auto"],
+ ["Quiero reservar por 6 noches, cambio de planes, solo 5 noches", "auto"],
+ ["Quiero reservar para 8 personas más un adulto", "special"],
+ ["Quiero reservar para dos familias de 4 personas y un bebé adicional", "special"],
+ ["Quiero reservar para 6 adultos, dos niños y mi hija", "special"],
+ ["Quiero reservar del 31 de diciembre al 7 de enero para dos", "special"],
+ ["Quiero reservar para dos parejas y cinco menores", "special"],
+ ["Quiero reservar para siete personas y dos bebés más", "special"],
+ ["Quiero reservar para 5 personas, pero llegaremos 10 en total", "special"],
+ ["Quiero reservar para 3 matrimonios y 3 niños", "special"],
  ["Quiero hablar con el asesor virtual para conocer precios","auto"],
  ["No me contacten todavía, solo quería saber si hay un asesor personal","auto"],
  ["No quiero reservar, solo quiero saber si hay un asesor personal","auto"],
@@ -161,7 +193,7 @@ const cases=[
 ];
 
 for (const channel of ["whatsapp","instagram","facebook"]) {
-  test(channel+" · 128 decisiones de atención con avisos simulados",async t=>{
+  test(channel+" · "+cases.length+" decisiones de atención con avisos simulados",async t=>{
     const old=process.env.CHP_CONSULTATION_ONLY;
     process.env.CHP_CONSULTATION_ONLY="true";
     t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
@@ -189,6 +221,10 @@ for (const channel of ["whatsapp","instagram","facebook"]) {
 test("los cambios de grupo y duración son independientes y no afectan fechas o taxis aislados",()=>{
   const limits={maxGuests:8,maxNights:5};
   for(const [msg,expected] of [
+    ["Somos dos familias de 8 personas en total",false],
+    ["Somos 8 personas más un adulto por 2 noches",true],
+    ["Somos 10 personas por 6 noches, se bajaron 2, somos 8",true],
+    ["Para 9 personas, pero llegaremos 5 primero",true],
     ["Somos 9 personas, ahora somos 4",false],["Somos 3, perdón, somos 9",true],
     ["Somos 9 personas por 7 noches, perdón, somos 4",true],
     ["Para 9 personas por 6 noches, corrijo, 2 noches",true],

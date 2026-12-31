@@ -90,6 +90,16 @@ for(const channel of ["whatsapp","instagram","facebook"]){
     t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
     const request="Quisiera hablar con una asesora";
     for(const [text,verdict,permitted,calls,later] of [
+      ...[
+        "Mejor no","No","No gracias","Olvídalo","Pensándolo bien, no hace falta",
+        "Ya no deseo que me llamen","Ya me atendieron, no es necesario","Cancela el aviso",
+        "No me contacten por favor","Prefiero seguir con el bot","No envíen nada",
+        "Deja sin efecto mi solicitud","No hace falta que llamen","Opción 1"
+      ].map(later=>[request,"request",false,1,later]),
+      ["Quisiera que un asesor me escriba por este medio","timeout",false,1],
+      ["¿Me puedes poner en contacto con un asesor?","decline",false,1],
+      ["Pásenme con una persona. Pensándolo bien, no hace falta","request",false,0],
+      ["Si escribo «quiero hablar con un asesor», ¿qué sucede?","request",false,0],
       [request,"decline",false,1],[request,"information",false,1],
       [request,"unclear",false,1],[request,"timeout",false,1],
       [request,"request",true,1],[request,"request",false,1,"Mejor no, sigo contigo"],
@@ -118,7 +128,7 @@ for(const channel of ["whatsapp","instagram","facebook"]){
       });
       assert.deepEqual(events,[...(calls?["review"]:[]),...(permitted?["notify","manual"]:[])],text);
       if(text===request && ["timeout","unclear","information"].includes(verdict))assert.equal(sent[0],reservationChoiceOffer());
-      if(later)assert.equal(sent.length,0);
+      if(later)assert.equal(sent.length,0,later);
     }
   });
 }
