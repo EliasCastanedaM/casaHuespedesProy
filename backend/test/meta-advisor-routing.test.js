@@ -207,7 +207,7 @@ for(const channel of ["whatsapp","instagram","facebook"]){
           assert.deepEqual(next.events,[50,"manual"]);
           assert.equal(next.result.reason,"special_stay");
         }else{
-          assert.deepEqual(separate.events,expected?[51,"manual"]:[],later);
+          assert.deepEqual(separate.events,expected?[50,"manual"]:[],later);
           if(kind==="special")assert.equal(separate.result.reason,"special_stay");
         }
         if(kind==="pause"){
@@ -220,9 +220,9 @@ for(const channel of ["whatsapp","instagram","facebook"]){
     }
     const details=["Soy María López","Por WhatsApp por favor","Después de las 4 por favor"];
     const approved=await exercise(request,details);
-    assert.deepEqual(approved.events,[53,"manual"]);
+    assert.deepEqual(approved.events,[50,"manual"]);
     const email=await loadHumanAssistanceEmail(approved.events[0],{query:async(_,args)=>{
-      assert.deepEqual(args,[53]);
+      assert.deepEqual(args,[50]);
       return {rows:[request,...details].reverse().map(content=>({channel,content,direction:"incoming",external_user_id:"synthetic"}))};
     }});
     for(const part of [request,...details])assert.ok(email.html.includes(part),part);
@@ -297,7 +297,7 @@ for (const row of rows){
  if(r.reason)reason=r.reason
 }
 let missing=[]
-if(alerts.length){const email=await loadHumanAssistanceEmail(alerts[0],{query:async(_,args)=>({rows:rows.slice(0,args[0]).reverse()})});missing=list.filter(txt=>!email.html.includes(txt))}
+if(alerts.length){const email=await loadHumanAssistanceEmail(alerts[0],{query:async(_,args)=>({rows:rows.map(r=>({...r,original:r.id===args[0],subsequent:r.id>args[0],after_enqueue:false,handoff_active:true})).reverse()})});missing=list.filter(txt=>!email.html.includes(txt))}
 return {alerts,route:manual?(reason==='special_stay'?'special':'guest'):sent.at(-1)===reservationChoiceOffer()?'pause':'none',missing}
 }
 
@@ -309,7 +309,8 @@ for(const channel of ["whatsapp","instagram","facebook"]){
     for(const [kind,sets] of Object.entries(batches))for(const list of sets){
       const {route,alerts,missing}=await runBatch(channel,list);
       assert.equal(route,["stop","regular"].includes(kind)?"none":kind,list.join(" / "));
-      assert.deepEqual(alerts,["guest","special"].includes(kind)?[list.length]:[],list.join(" / "));
+      const origin=list[1]==="Somos 5 adultos y 4 niños" || list[1]==="Somos 7 adultos y 2 niños" ? 2 : 1;
+      assert.deepEqual(alerts,["guest","special"].includes(kind)?[origin]:[],list.join(" / "));
       assert.deepEqual(missing,[]);
     }
   });
@@ -364,7 +365,7 @@ test("solo un dictamen compatible conserva el aviso en los tres canales",async t
     const list=[ask,"Soy Ana","Me viene bien al mediodía","Prefiero este chat"];
     const approved=await runBatch(channel,list,async input=>reviewFollowUps(input,
       async()=>({output_text:JSON.stringify({labels:["other","time","channel"]})})));
-    assert.deepEqual(approved.alerts,[4]);
+    assert.deepEqual(approved.alerts,[1]);
     assert.deepEqual(approved.missing,[]);
     for(const verdict of ["withdraw","pause","revision","time","other"]){
       const refused=await runBatch(channel,list,async()=>["other","time",verdict]);
@@ -372,5 +373,120 @@ test("solo un dictamen compatible conserva el aviso en los tres canales",async t
     }
     assert.deepEqual((await runBatch(channel,list)).alerts,[]);
     assert.deepEqual((await runBatch(channel,["Prefiero este chat"],async()=>["channel"])).alerts,[]);
+  }
+});
+
+import {enqueueHumanAssistanceEmail} from "../src/modules/meta/meta.human-assistance-email.js";
+import {processHumanAssistanceEmails} from "../src/modules/availabilityInterest/interest.service.js";
+
+const audit11={
+guest:[
+['time','Me acomoda el lunes por la tarde'],['channel','Me va mejor por WhatsApp'],['time','Me viene bien al mediodía'],['channel','Prefiero que me contacten por este chat'],['time','De ser posible entre las 3 y las 5 pm'],['channel','Escríbanme por aquí por favor'],['time','A partir de las siete de la noche'],['channel','Al mismo número desde el que escribo'],['time','A eso de las seis'],['channel','Solo por mensaje, gracias'],['time','En horario de oficina'],['channel','Pueden llamarme por teléfono']],
+stop:[
+['withdraw','Anula todo por favor'],['withdraw','Por WhatsApp ya no'],['withdraw','No me escriban mañana'],['withdraw','Deja el aviso sin efecto'],['withdraw','No hagan la llamada'],['withdraw','No necesito más ayuda'],['withdraw','Ya hice la consulta por otro lado'],['withdraw','No llamen a mi teléfono'],['withdraw','No es necesario contactar a nadie'],['withdraw','El viernes no, mejor cancela'],['withdraw','Nunca me contacten por este chat'],['withdraw','No envíes el mensaje']],
+pause:[
+['pause','Lo consultaré con mi familia'],['pause','Aguanta un ratito'],['pause','Espera a que te confirme'],['pause','Dame unos minutos'],['pause','Todavía no estoy decidido'],['pause','Tengo que pensarlo mejor'],['pause','Un segundo por favor'],['pause','Tal vez mañana']],
+special:[
+['other','Van 4 adultos y 5 menores'],['other','Serían tres noches'],['time','De viernes a domingo'],['other','Son dos noches'],['other','Mis hijos tienen 4 y 6 años'],['other','Somos 8 adultos y un bebé'],['time','Llegamos el próximo sábado'],['other','Me llamo José Pérez']],
+regular:[
+['revision','Bajamos a 5 personas'],['revision','Perdón, somos solo 8'],['revision','Corrijo, 7 personas'],['revision','Finalmente somos 6 adultos']]}
+
+for(const channel of ["whatsapp","instagram","facebook"]){
+  test(channel+" · 44 conversaciones con dictamen esperado, contradictorio y sin conexión",async t=>{
+    const old=process.env.CHP_CONSULTATION_ONLY;
+    process.env.CHP_CONSULTATION_ONLY="true";
+    t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
+    for(const [kind,sets] of Object.entries(audit11))for(const [label,phrase] of sets){
+      const list=[["special","regular"].includes(kind)?group:ask,"Soy Paula",phrase];
+      const expected=["stop","regular"].includes(kind)?"none":kind;
+      for(const mode of ["expected","offline","forced"]){
+        const result=await runBatch(channel,list,async({fragments})=>{
+          if(mode==="offline")throw Error("timeout");
+          return fragments.map(f=>f==="[dato]"?"other":mode==="expected"?label:
+            /whatsapp|telefono|teléfono|chat|mensaje|llamada/i.test(f)?"channel":"time");
+        });
+        if(kind==="guest" && mode!=="expected")assert.ok(["guest","pause"].includes(result.route),phrase);
+        else assert.equal(result.route,expected,mode+" / "+phrase);
+        assert.equal(result.alerts.length,Number(["guest","special"].includes(result.route)),phrase);
+        assert.deepEqual(result.missing,[],phrase);
+      }
+    }
+  });
+}
+
+test("un reintento conserva la clave inicial y la última referencia se usa solo para validar",async()=>{
+  const message={channel:"whatsapp",externalUserId:"sample",text:ask};
+  const keys=new Set();
+  const db={query:async(sql,params)=>{
+    assert.ok(sql.includes("UPDATE public.meta_conversations"));
+    assert.ok(sql.includes("INSERT INTO public.human_assistance_emails"));
+    assert.ok(sql.includes("ON CONFLICT (id) DO NOTHING"));
+    assert.ok(sql.includes("handoff_resolved_at=$5"));
+    assert.equal(params[0],40);
+    assert.equal(params[3],keys.size?41:40);
+    const duplicate=keys.has(params[0]);
+    keys.add(params[0]);
+    return {rowCount:duplicate?0:1};
+  }};
+  assert.equal(await enqueueHumanAssistanceEmail(message,40,db,40,"grant"),true);
+  assert.equal(await enqueueHumanAssistanceEmail(message,40,db,41,"grant"),false);
+  assert.equal(keys.size,1);
+});
+
+test("la cola suprime el aviso retirado antes de entregar al proveedor",async t=>{
+  const old=process.env.CHP_AVAILABILITY_EMAIL_ENABLED;
+  process.env.CHP_AVAILABILITY_EMAIL_ENABLED="true";
+  t.after(()=>{if(old==null)delete process.env.CHP_AVAILABILITY_EMAIL_ENABLED;else process.env.CHP_AVAILABILITY_EMAIL_ENABLED=old;});
+  const original={author:"client",direction:"incoming",content:ask,original:true,handoff_active:true};
+  const detail={author:"client",direction:"incoming",content:"Por WhatsApp",subsequent:true,message_type:"text",handoff_active:true};
+  const email=await loadHumanAssistanceEmail(40,{query:async()=>({rows:[detail,original]})});
+  assert.ok(email.html.includes(ask) && email.html.includes(detail.content));
+  for(const update of [{content:"No me contacten"},{content:"Tal vez mañana"},{author:"admin"},{message_type:"audio"}]){
+    let claimed=false,suppressed=false;
+    await processHumanAssistanceEmails({query:async(sql,args)=>{
+      if(sql.includes("FOR UPDATE SKIP LOCKED")){
+        if(claimed)return {rows:[]};
+        claimed=true;
+        return {rows:[{id:40,attempts:1}]};
+      }
+      if(sql.includes("SELECT src.channel"))return {rows:[{...detail,...update,after_enqueue:true},detail,original]};
+      if(sql.includes("Aviso suprimido")){assert.deepEqual(args,[40]);suppressed=true;}
+      return {rows:[]};
+    }});
+    assert.equal(suppressed,true);
+  }
+});
+
+test("el reintento con un dato nuevo no duplica ni confirma de nuevo un aviso persistido",async t=>{
+  const old=process.env.CHP_CONSULTATION_ONLY;
+  process.env.CHP_CONSULTATION_ONLY="true";
+  t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
+  for(const channel of ["whatsapp","instagram","facebook"]){
+    const message={channel,externalUserId:"sample",messageType:"text",messageId:"sample-40",text:ask};
+    const outbox=new Set(),details=[],attempts=[],later=[];
+    const hooks={
+      claim:async()=>({id:40}),getHandoff:async()=>false,loadHistory:async()=>[],
+      reviewContact:async()=>"request",loadPolicies:async()=>({}),
+      pendingContact:async(m,id)=>pendingContact(m,id,{query:async()=>({rows:later})}),
+      notifyHumanAssistance:async(_,id,db,end)=>{
+        attempts.push(id);
+        details.push(end);
+        if(outbox.has(id))return false;
+        outbox.add(id);
+        throw Error("simulated lost acknowledgement");
+      },
+      complete:async()=>{},release:async()=>{},sleep:async()=>{},
+      setHandoff:async()=>assert.fail("duplicate manual change"),
+      sendReply:async()=>assert.fail("duplicate confirmation")
+    };
+    await assert.rejects(processMetaMessage(message,hooks),/lost acknowledgement/);
+    later.push({content:"Por WhatsApp",id:41,author:"client",message_type:"text"});
+    assert.equal((await processMetaMessage(message,hooks)).status,"contact_superseded");
+    assert.deepEqual(attempts,[40,40]);
+    assert.deepEqual(details,[40,41]);
+    assert.deepEqual([...outbox],[40]);
+    later.push({content:"No me contacten",id:42,author:"client",message_type:"text"});
+    assert.equal((await processMetaMessage(message,hooks)).status,"contact_withdrawn");
+    assert.equal(attempts.length,2);
   }
 });

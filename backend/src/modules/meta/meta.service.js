@@ -1674,8 +1674,7 @@ export async function pendingContact(message,incomingId,db=pool,review=reviewFol
     if(current.length!==rows.length || current.some((r,i)=>r.id!==rows[i].id ||
       r.content!==rows[i].content || r.author!==rows[i].author || r.message_type!==rows[i].message_type))return null;
   }
-  // The outbox is keyed by a client message. Retries of this same batch
-  // converge on the same source, including the complementary details.
+  // This id is a validation watermark only. The original request owns the outbox key.
   return {sourceId:rows.at(-1)?.id ?? incomingId,text};
 }
 
@@ -1760,6 +1759,7 @@ export async function processMetaMessage(message, overrides = {}) {
     // Check again before every actual Meta send, including retries and parts.
     // An HTTP request already accepted by Meta cannot be recalled.
     let confirmingHumanRequest = false;
+    let grantId=null;
     if (!mockedPersistence) {
       const readGrant = () => individualGrant(dependencies.db,message.channel,message.externalUserId,incomingId);
       const initial = incomingId && await readGrant();
@@ -1767,6 +1767,7 @@ export async function processMetaMessage(message, overrides = {}) {
         await dependencies.complete(message);
         return { status: "handoff_active" };
       }
+      grantId=initial;
       dependencies.getHandoff = async () => (await readGrant()) !== initial;
     }
     const readGeneral = overrides.getGeneralAttention ??
@@ -1895,8 +1896,15 @@ export async function processMetaMessage(message, overrides = {}) {
           reply=specialStay(lang).reply;
         }
       }
-      await dependencies.notifyHumanAssistance(message, sourceId, dependencies.db);
-      await dependencies.setHandoff(message.channel, message.externalUserId, true);
+      // In production the durable enqueue and the per-chat takeover commit
+      // together. Only an injected transport needs a separate handoff hook.
+      const queued=await dependencies.notifyHumanAssistance(message,incomingId,dependencies.db,sourceId,grantId);
+      if(queued===false){
+        await dependencies.complete(message);
+        return {status:"contact_superseded"};
+      }
+      if(mockedPersistence || overrides.notifyHumanAssistance)
+        await dependencies.setHandoff(message.channel, message.externalUserId, true);
       confirmingHumanRequest = true;
       const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
       await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
@@ -1918,7 +1926,10 @@ export async function processMetaMessage(message, overrides = {}) {
         if(start>=0 && turns.slice(start+1).every(turn=>
           turn.author==="client" && preservesContact(turn.content,turns[start].content))){
           const kind=followUpKind(message.text,turns[start].content);
-          if(kind==="pause")choice="clarify";
+          // If the approved turn succeeded, the manual gate already owns
+          // the chat. Otherwise recover an unresolved preference with the
+          // menu, never by inferring authorization from the previous turn.
+          if(["pause","time","channel"].includes(kind))choice="clarify";
           if(kind==="unknown"){
             const labels=await classifyUpdates(dependencies.reviewFollowUps,message,"guest_request",[message.text]);
             if(labels?.[0]==="withdraw")choice="ai";

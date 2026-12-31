@@ -172,6 +172,7 @@ export async function processHumanAssistanceEmails(db=pool){
    let email;
    try { email=await loadHumanAssistanceEmail(row.id,db); }
    catch { throw Object.assign(new Error("Historial no disponible"),{retryable:true,definitive:true,history:true}); }
+   if(!email)return null;
    return sendHotelEmail(email);
  },true);
 }
@@ -186,6 +187,15 @@ async function drainEmailQueue(db,send,human){
   if(!row)break;
   try{
    const id=await send(row);
+   if(human && id===null){
+     // This outbox has no cancelled state. Record a terminal suppression,
+     // never an acceptance or an automatic retry.
+     await db.query(`UPDATE public.human_assistance_emails
+       SET notify_status='failed',last_error='Aviso suprimido por cambio de contexto antes del envío',
+           locked_at=NULL,updated_at=now()
+       WHERE id=$1 AND notify_status='sending'`,[row.id]);
+     continue;
+   }
    if (human) {
      await db.query(`UPDATE public.human_assistance_emails
        SET notify_status='sent',notified_at=now(),provider_message_id=$2,

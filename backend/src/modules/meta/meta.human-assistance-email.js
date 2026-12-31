@@ -1,5 +1,5 @@
 import { isHumanAssistanceRequest, isHumanContactConfirmation } from "../ai/ai.human-assistance.js";
-import { contactIntent } from "../ai/ai.contact-intent.js";
+import { contactIntent, followUpKind } from "../ai/ai.contact-intent.js";
 import { extractFacts } from "../availabilityInterest/interest.logic.js";
 const escapeHtml = (value) => String(value ?? "Sin datos")
   .replace(/[&<>"']/g, (char) => ({
@@ -51,24 +51,64 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   return { subject: "Casa Huéspedes Pimentel | Atención humana solicitada", html };
 }
 
-export async function enqueueHumanAssistanceEmail(message, incomingId, db) {
-  await db.query(
-    `INSERT INTO public.human_assistance_emails (id)
-     VALUES ($1) ON CONFLICT (id) DO NOTHING`, [incomingId]);
+// One statement owns both effects. A retry always uses the original inbound
+// id, even when a later detail changes the validated end of the transcript.
+export async function enqueueHumanAssistanceEmail(message, incomingId, db, throughId=incomingId, grantId=null) {
+  const result=await db.query(
+    `WITH takeover AS (
+       UPDATE public.meta_conversations c
+          SET handoff_active=true, handoff_requested_at=now(), handoff_resolved_at=NULL, updated_at=now()
+         FROM public.meta_messages src, public.meta_attention_settings s
+        WHERE src.id=$1 AND src.channel=$2 AND src.external_user_id=$3
+          AND src.author='client' AND src.direction='incoming'
+          AND c.channel=src.channel AND c.external_user_id=src.external_user_id
+          AND NOT c.handoff_active AND NOT c.paused_by_general AND c.resolved_at IS NULL
+          AND s.singleton AND s.manual_default AND c.handoff_resolved_at>s.updated_at
+          AND c.handoff_resolved_at=$5::timestamptz
+          AND src.created_at>=c.handoff_resolved_at
+          AND (src.meta_timestamp IS NULL OR src.meta_timestamp>=c.handoff_resolved_at)
+          AND NOT EXISTS (SELECT 1 FROM public.human_assistance_emails WHERE id=src.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM public.meta_messages n
+             WHERE n.channel=c.channel AND n.external_user_id=c.external_user_id
+               AND n.id>$4 AND (n.direction='incoming' OR n.author='admin'))
+       RETURNING src.id
+     )
+     INSERT INTO public.human_assistance_emails (id)
+     SELECT id FROM takeover ON CONFLICT (id) DO NOTHING RETURNING id`,
+    [incomingId,message.channel,message.externalUserId,throughId,grantId]);
+  return result.rowCount===1;
 }
 
 export async function loadHumanAssistanceEmail(id, db) {
+  // Include the complementary details, but never treat a later cancellation
+  // or staff intervention as more context for an email about to leave.
   const { rows } = await db.query(
-    `SELECT src.channel, src.external_user_id, c.customer_name, m.direction, m.content
+    `SELECT src.channel, src.external_user_id, c.customer_name, c.handoff_active,
+            m.direction, m.content, m.message_type, m.author,
+            m.id=src.id AS original, m.id>src.id AS subsequent,
+            m.created_at>q.created_at AS after_enqueue
      FROM public.meta_messages src
-     LEFT JOIN public.meta_conversations c USING (channel, external_user_id)
+     JOIN public.human_assistance_emails q ON q.id=src.id
+     JOIN public.meta_conversations c USING (channel, external_user_id)
      JOIN public.meta_messages m ON m.channel=src.channel AND m.external_user_id=src.external_user_id
-       AND m.id<=src.id AND m.created_at>=src.created_at-interval '24 hours'
-       AND m.author IN ('client','assistant','admin') AND length(trim(m.content))>0
+       AND m.created_at>=src.created_at-interval '24 hours'
+       AND (m.author IN ('client','admin') OR (m.author='assistant' AND m.id<src.id))
      WHERE src.id=$1 AND src.author='client'
      ORDER BY m.id DESC LIMIT 8`, [id]);
   if (!rows.length) throw new Error("Solicitud sin historial");
-  const {channel, external_user_id, customer_name} = rows[0];
-  return buildHumanAssistanceEmail({channel, externalUserId: external_user_id,
-    customerName: customer_name, messages: rows.reverse()});
+  const {channel,external_user_id,customer_name,handoff_active}=rows[0];
+  const messages=rows.reverse();
+  const original=messages.find(m=>m.original);
+  if(handoff_active===false || (messages.some(m=>m.subsequent) && !original))return null;
+  let context=original?.content || "";
+  for(const m of messages){
+    if(!m.subsequent)continue;
+    if(m.author!=="client" || m.message_type!=="text")return null;
+    const kind=followUpKind(m.content,context);
+    // Ambiguous preferences are accepted only in the already reviewed batch.
+    if(kind!=="detail" && (m.after_enqueue || !["time","channel"].includes(kind)))return null;
+    context+="\n"+m.content;
+  }
+  return buildHumanAssistanceEmail({channel,externalUserId:external_user_id,customerName:customer_name,messages});
 }

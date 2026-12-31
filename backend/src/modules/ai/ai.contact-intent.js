@@ -73,12 +73,16 @@ function classifyClause(message) {
 
 export function contactPaused(content) {
   const t=normalize(content);
+  // A tentative time is not an agreed time, even if classified as a date.
+  if (/\b(?:tal vez|quizas?|a lo mejor|puede que|de repente|no estoy decidid[oa]|espera a que|aguanta un|dame unos|lo consultare|tengo que pensarlo|antes de decidir|aun no se|pendiente de confirmar)\b/.test(t))return true;
   return /(?:^| )(?:espera(?: un (?:poquito|momento))?|(?:me das |dame |dame solo )?un (?:minuto|momento|segundo)|no se|no estoy segur[oa]|tal vez|quizas|mejor despues|todavia no|voy a pensarlo|lo voy a pensar|dejame pensarlo|lo pensare|tengo una duda antes)(?: por favor)?$/.test(t);
 }
 
 const quantities=["cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce"];
 function detailText(content){
   return normalize(content)
+    .replace(/\b(la|las) (una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,
+      (_,article,n)=>article+" "+(n==="una"?1:quantities.indexOf(n)))
     .replace(/^(?:por favor |porfa )/,"")
     .replace(/ (?:por favor|porfa|muchas gracias|gracias)$/,"")
     .replace(/\b(un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce) (?=noches?\b|personas?\b|adult[oa]s?\b|huespedes?\b)/g,
@@ -96,16 +100,19 @@ function knownDetail(content, initial) {
       !/\b(?:no|sin|pero|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
   }
   if (/^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t)) return true;
-  if (/^por (?:whatsapp|este medio|este chat|telefono|mensaje)$/.test(t))return true;
+  if (/^(?:me (?:va|viene) mejor |prefiero )?por (?:whatsapp|este medio|este chat|telefono|mensaje)$/.test(t))return true;
   const time=t.replace(/^(?:me (?:pueden|puedes) (?:llamar|escribir|contactar)|llamame|escribeme|contactame) /,"");
-  if (/^(?:(?:en|por) la (?:tarde|manana|noche)|(?:despues de|a partir de|a) las? (?:[01]?\d|2[0-3])(?: [0-5]\d)?(?: am| pm| de la tarde| de la manana)?)$/.test(time)) return true;
+  if (/^(?:(?:en|por) la (?:tarde|manana|noche)|(?:despues de|a partir de|a) las? (?:[01]?\d|2[0-3])(?: [0-5]\d)?(?: am| pm| de la tarde| de la manana| de la noche)?)$/.test(time)) return true;
   if (/^(?:(?:(?:es )?para|llegamos|llegaremos|vamos|iremos) )?(?:hoy|manana|pasado manana|(?:el )?(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2} de [a-z]+))$/.test(t)) return true;
-  if (/^(?:los |las )?(?:nin[oa]s|menores|hij[oa]s) tienen \d{1,2}(?: y \d{1,2})* anos$/.test(t)) return true;
+  if (/^(?:llegamos|vamos|llegaremos) el proximo (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)$/.test(t))return true;
+  if (/^(?:los |las |mis )?(?:nin[oa]s|menores|hij[oa]s) tienen \d{1,2}(?: y \d{1,2})* anos$/.test(t)) return true;
   // A new quantity cannot silently replace an existing one. Let the newer
   // message handle revisions to a dimension already present.
   const prior=normalize(initial);
   if (!prior) return false;
-  if (/^(?:son |por )?\d{1,2} noches?$/.test(t) || /^del \d{1,2} al \d{1,2} de [a-z]+(?: de \d{4})?$/.test(t))
+  if (/^de (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo) a (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)$/.test(t))
+    return !/\b(?:noches?|semana|del? \d|al \d)\b/.test(prior);
+  if (/^(?:son |serian |seria |por )?\d{1,2} noches?$/.test(t) || /^del \d{1,2} al \d{1,2} de [a-z]+(?: de \d{4})?$/.test(t))
     return !/\b(?:noches?|semana|del? \d|al \d)\b/.test(prior);
   return /^(?:somos|seremos|(?:es )?para) (?:\d{1,2}|un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?:personas?|adult[oa]s?|huespedes?)$/.test(t) &&
     !/\b(?:personas?|adult[oa]s?|huespedes?|somos|seremos|parejas?|familias?|reservar para \d)\b/.test(prior);
@@ -124,8 +131,8 @@ export function followUpKind(content,initial=""){
   if(/\b(?:no|sin|nunca|tampoco|salvo|excepto|evit\w*|anul\w*|cancel\w*|retir\w*|desist\w*|suspend\w*|deten\w*|olvid\w*|rechaz\w*|mejor|esper\w*|pero|si|quizas|todavia|aun|ya|corrijo|cambio|personas?|huespedes?|adult[oa]s?|menores?|nin[oa]s?|noches?|somos|seremos|reserv\w*|nombre|soy|llamo)\b/.test(t) ||
      /[@+<>{}\n]|\d(?:[ .-]*\d){4}/.test(content))return "block";
   // Independent evidence restricts positive model classifications.
-  if(/\b(?:whatsapp|telefono|chat|correo|mensaje|llamada)\b/.test(t))return "channel";
-  if(/\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|mediodia|manana|tarde|noche|am|pm|horas?|a las? \d+)\b/.test(t))return "time";
+  if(/\b(?:whatsapp|telefono|chat|correo|mensaje|llamada|por aqui|mismo numero|este numero|este medio)\b/.test(t))return "channel";
+  if(/\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|mediodia|manana|tarde|noche|am|pm|horas?|horario|a las? \d+|a eso de las?|alrededor de las?)\b/.test(t))return "time";
   return "unknown";
 }
 
