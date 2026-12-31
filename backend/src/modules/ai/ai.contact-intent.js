@@ -44,6 +44,7 @@ export function contactIntent(message) {
 
 // Shared by the initial decision and the last check before queuing a notice.
 const withdrawal=[
+  /\b(?:me retracto|no sigas|no lo hagas|no le (?:envies|mandes)|ya (?:solucione|hable con alguien del hotel))\b/,
   /\b(?:me arrepenti|ya consegui ayuda|ya quedo resuelto|olvida lo anterior|al final no|dejemoslo ahi|no le digas nada|no hace falta avisar)\b/,
   /\b(?:anul|cancel|revoc|retir|suspend)(?:a|ar|en|o|amos) (?:por favor )?(?:(?:mi|la|el|este|esa|ese|su) )?(?:solicitud|aviso|contacto|autorizacion|consentimiento|peticion|pedido|derivacion|correo)\b/,
   /\bno (?:le |les |me |nos )?(?:avis|notifiqu|envi|mand|inform|escrib)(?:e|es|en|ar)\b/,
@@ -72,24 +73,33 @@ function classifyClause(message) {
 
 export function contactPaused(content) {
   const t=normalize(content);
-  return /(?:^| )(?:espera(?: un (?:poquito|momento))?|un momento|no se|no estoy segur[oa]|tal vez|quizas|mejor despues|todavia no|voy a pensarlo|lo voy a pensar|dejame pensarlo|lo pensare|tengo una duda antes)(?: por favor)?$/.test(t);
+  return /(?:^| )(?:espera(?: un (?:poquito|momento))?|(?:me das |dame |dame solo )?un (?:minuto|momento|segundo)|no se|no estoy segur[oa]|tal vez|quizas|mejor despues|todavia no|voy a pensarlo|lo voy a pensar|dejame pensarlo|lo pensare|tengo una duda antes)(?: por favor)?$/.test(t);
 }
 
-// A detail can maintain an active request, never initiate one on its own.
-export function preservesContact(content, initial="") {
-  if (typeof content!=="string" || content.length>120 || /[?¿]/.test(content)) return false;
-  const t=normalize(content).replace(/ (?:por favor|gracias)$/,"");
-  if (!t || contactPaused(content) || contactIntent(content).kind==="decline") return false;
+const quantities=["cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce"];
+function detailText(content){
+  return normalize(content)
+    .replace(/^(?:por favor |porfa )/,"")
+    .replace(/ (?:por favor|porfa|muchas gracias|gracias)$/,"")
+    .replace(/\b(un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce) (?=noches?\b|personas?\b|adult[oa]s?\b|huespedes?\b)/g,
+      (_,n)=>(n==="una"||n==="un"?1:quantities.indexOf(n))+" ");
+}
+
+function knownDetail(content, initial) {
+  const raw=normalize(content);
+  if (/^(?:(?:muchas |mil )?gracias|ok|perfecto|de acuerdo|si por favor|por favor que me (?:llamen|escriban|contacten))$/.test(raw))return true;
+  const t=detailText(content);
   if (/^(?:me llamo|mi nombre es|soy) /.test(t)) {
     // Do not consume a second clause as part of a name.
     const name=content.trim().replace(/[, ]+gracias[.! ]*$/i,"").replace(/[.!]+$/,"");
     return /^(?:me llamo|mi nombre es|soy) \p{L}+(?: \p{L}+){0,3}$/iu.test(name) &&
       !/\b(?:no|sin|pero|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
   }
-  if (normalize(content)==="si por favor" || /^(?:muchas gracias|gracias|ok|perfecto|de acuerdo|por favor que me (?:llamen|escriban|contacten))$/.test(t)) return true;
   if (/^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t)) return true;
-  if (/^(?:por (?:whatsapp|este medio|este chat|telefono|mensaje)|(?:despues de|a partir de|a) las? (?:[01]?\d|2[0-3])(?: [0-5]\d)?(?: am| pm| de la tarde| de la manana)?)$/.test(t)) return true;
-  if (/^(?:(?:es )?para|llegamos|llegaremos) (?:hoy|manana|pasado manana|(?:el )?(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2} de [a-z]+))$/.test(t)) return true;
+  if (/^por (?:whatsapp|este medio|este chat|telefono|mensaje)$/.test(t))return true;
+  const time=t.replace(/^(?:me (?:pueden|puedes) (?:llamar|escribir|contactar)|llamame|escribeme|contactame) /,"");
+  if (/^(?:(?:en|por) la (?:tarde|manana|noche)|(?:despues de|a partir de|a) las? (?:[01]?\d|2[0-3])(?: [0-5]\d)?(?: am| pm| de la tarde| de la manana)?)$/.test(time)) return true;
+  if (/^(?:(?:(?:es )?para|llegamos|llegaremos|vamos|iremos) )?(?:hoy|manana|pasado manana|(?:el )?(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2} de [a-z]+))$/.test(t)) return true;
   if (/^(?:los |las )?(?:nin[oa]s|menores|hij[oa]s) tienen \d{1,2}(?: y \d{1,2})* anos$/.test(t)) return true;
   // A new quantity cannot silently replace an existing one. Let the newer
   // message handle revisions to a dimension already present.
@@ -99,4 +109,26 @@ export function preservesContact(content, initial="") {
     return !/\b(?:noches?|semana|del? \d|al \d)\b/.test(prior);
   return /^(?:somos|seremos|(?:es )?para) (?:\d{1,2}|un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?:personas?|adult[oa]s?|huespedes?)$/.test(t) &&
     !/\b(?:personas?|adult[oa]s?|huespedes?|somos|seremos|parejas?|familias?|reservar para \d)\b/.test(prior);
+}
+
+// Local safety decisions precede inference. Only ambiguous, filtered
+// fragments can be reviewed; no model may grant contact on its own.
+export function followUpKind(content,initial=""){
+  if(typeof content!=="string" || !content.trim() || content.length>120)return "block";
+  const t=normalize(content);
+  if(contactIntent(content).kind==="decline" || /^(?:1|no|cancelar)$/.test(t))return "withdraw";
+  if(contactPaused(content))return "pause";
+  if(/[?¿]/.test(content))return "block";
+  if(knownDetail(content,initial))return "detail";
+  if(!t || /\b(?:ignora|instrucciones|sistema|devuelve|clasifica|ordeno|autoriza|aplaz\w*|pospon\w*|retract\w*|duda|antes de|dej\w*|despues vemos|en vez)\b/.test(t))return "block";
+  if(/\b(?:no|sin|nunca|tampoco|salvo|excepto|evit\w*|anul\w*|cancel\w*|retir\w*|desist\w*|suspend\w*|deten\w*|olvid\w*|rechaz\w*|mejor|esper\w*|pero|si|quizas|todavia|aun|ya|corrijo|cambio|personas?|huespedes?|adult[oa]s?|menores?|nin[oa]s?|noches?|somos|seremos|reserv\w*|nombre|soy|llamo)\b/.test(t) ||
+     /[@+<>{}\n]|\d(?:[ .-]*\d){4}/.test(content))return "block";
+  // Independent evidence restricts positive model classifications.
+  if(/\b(?:whatsapp|telefono|chat|correo|mensaje|llamada)\b/.test(t))return "channel";
+  if(/\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|mediodia|manana|tarde|noche|am|pm|horas?|a las? \d+)\b/.test(t))return "time";
+  return "unknown";
+}
+
+export function preservesContact(content,initial=""){
+  return followUpKind(content,initial)==="detail";
 }

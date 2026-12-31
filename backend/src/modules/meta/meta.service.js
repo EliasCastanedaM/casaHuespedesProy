@@ -1,4 +1,4 @@
-import {contactIntent,contactPaused,preservesContact} from "../ai/ai.contact-intent.js";
+import {contactIntent,contactPaused,preservesContact,followUpKind} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -15,7 +15,7 @@ import { env } from "../../config/env.js";
 import { enqueueHumanAssistanceEmail } from "./meta.human-assistance-email.js";
 import { pool } from "../../config/db.js";
 import {
-  generateAiReply, reviewContact,
+  generateAiReply, reviewContact, reviewFollowUps,
   updateGlobalReservationContextForHandoff,
 } from "../ai/ai.service.js";
 import { globalAssistantWelcome } from "../ai/ai.guest-rules.js";
@@ -1647,23 +1647,45 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
 }
 // A withdrawal may arrive while the independent review is running.
 // Limit the read to newer messages belonging to this chat.
-export async function pendingContact(message,incomingId,db=pool) {
-  const {rows}=await db.query(
+export async function pendingContact(message,incomingId,db=pool,review=reviewFollowUps,reason="guest_request") {
+  const read=async()=> (await db.query(
     "SELECT id,content,message_type,author FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
     "AND (direction='incoming' OR author='admin') ORDER BY id ASC LIMIT 8",
-    [message.channel,message.externalUserId,incomingId]);
-  // The email includes the last eight messages through its source id. Keep
-  // the original request in that window and never skip an intervening turn.
+    [message.channel,message.externalUserId,incomingId])).rows;
+  const rows=await read();
+  // Keep the original request in the eight-message email window.
   if(rows.length>=8)return null;
   let text=message.text || "";
+  const kinds=[];
   for(const row of rows){
-    if((row.author && row.author!=="client") || (row.message_type && row.message_type!=="text") ||
-        !preservesContact(row.content,message.text ? text : ""))return null;
+    if((row.author && row.author!=="client") || (row.message_type && row.message_type!=="text"))return null;
+    const kind=followUpKind(row.content,message.text ? text : "");
+    if(!["detail","time","channel"].includes(kind))return null;
+    kinds.push(kind);
     text+="\n"+row.content;
+  }
+  if(kinds.some(kind=>kind!=="detail")){
+    if(!message.text)return null;
+    const fragments=rows.map((row,i)=>kinds[i]==="detail"?"[dato]":row.content);
+    const labels=await classifyUpdates(review,message,reason,fragments);
+    if(!labels || kinds.some((kind,i)=>kind==="detail" ? labels[i]!=="other" : labels[i]!==kind))return null;
+    // A withdrawal, admin intervention or edit during inference invalidates this batch.
+    const current=await read();
+    if(current.length!==rows.length || current.some((r,i)=>r.id!==rows[i].id ||
+      r.content!==rows[i].content || r.author!==rows[i].author || r.message_type!==rows[i].message_type))return null;
   }
   // The outbox is keyed by a client message. Retries of this same batch
   // converge on the same source, including the complementary details.
   return {sourceId:rows.at(-1)?.id ?? incomingId,text};
+}
+
+async function classifyUpdates(review,message,reason,fragments){
+  try {
+    const labels=await review({channel:message.channel,externalUserId:message.externalUserId,reason,fragments});
+    return Array.isArray(labels) && labels.length===fragments.length ? labels : null;
+  }catch{
+    return null;
+  }
 }
 
 export async function contactWithdrawn(message,incomingId,db=pool) {
@@ -1696,6 +1718,7 @@ export async function processMetaMessage(message, overrides = {}) {
     loadHistory: overrides.loadHistory ?? getRecentConversationHistory,
     generateReply: overrides.generateReply ?? generateAiReply,
     reviewContact: overrides.reviewContact ?? reviewContact,
+    reviewFollowUps: overrides.reviewFollowUps ?? reviewFollowUps,
     isFirstMetaIncomingMessage: overrides.isFirstMetaIncomingMessage ??
       (mockedPersistence ? async () => false : isFirstMetaIncomingMessage),
     sendReply: overrides.sendReply ?? sendMetaReply,
@@ -1860,7 +1883,7 @@ export async function processMetaMessage(message, overrides = {}) {
       if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn || overrides.pendingContact)){
         const pending=overrides.contactWithdrawn
           ? (await overrides.contactWithdrawn(message,incomingId,dependencies.db) ? null : {sourceId:incomingId,text:message.text})
-          : await (overrides.pendingContact ?? pendingContact)(message,incomingId,dependencies.db);
+          : await (overrides.pendingContact ?? pendingContact)(message,incomingId,dependencies.db,dependencies.reviewFollowUps,reason);
         if(!pending || await dependencies.getHandoff(message.channel,message.externalUserId)){
           await dependencies.complete(message);
           return {status:"contact_withdrawn"};
@@ -1887,12 +1910,21 @@ export async function processMetaMessage(message, overrides = {}) {
       let choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
       // Only the newer turn should ask for clarification, never the stale request.
       if(choice==="human" && contactPaused(message.text))choice="clarify";
-      if(!choice && contactPaused(message.text) && intent.kind!=="decline"){
-        // Look through intervening details only. Stop at a reply or withdrawal.
-        const turns=(choiceHistory || []).slice(-8);
+      if(!choice && intent.kind==="none" && choiceHistory?.at(-1)?.author==="client"){
+        // A previous request can suggest clarification, never authorize a
+        // transfer from the newer turn. Do not cross a reply or withdrawal.
+        const turns=choiceHistory.slice(-8);
         const start=turns.findLastIndex(turn=>turn.author==="client" && contactIntent(turn.content).authorized);
         if(start>=0 && turns.slice(start+1).every(turn=>
-          turn.author==="client" && preservesContact(turn.content,turns[start].content)))choice="clarify";
+          turn.author==="client" && preservesContact(turn.content,turns[start].content))){
+          const kind=followUpKind(message.text,turns[start].content);
+          if(kind==="pause")choice="clarify";
+          if(kind==="unknown"){
+            const labels=await classifyUpdates(dependencies.reviewFollowUps,message,"guest_request",[message.text]);
+            if(labels?.[0]==="withdraw")choice="ai";
+            else if(!labels || labels[0]!=="revision")choice="clarify";
+          }
+        }
       }
       if(choice==="human" && intent.kind==="decline")choice="ai";
       if(choice==="human" && intent.kind==="information")choice="clarify";
