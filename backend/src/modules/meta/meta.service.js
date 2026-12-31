@@ -1,4 +1,4 @@
-import {contactIntent} from "../ai/ai.contact-intent.js";
+import {contactIntent,preservesContact} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -1649,11 +1649,12 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
 // Limit the read to newer messages belonging to this chat.
 export async function contactWithdrawn(message,incomingId,db=pool) {
   const {rows}=await db.query(
-    "SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
-    "AND direction='incoming' AND author='client' AND message_type='text' ORDER BY id DESC LIMIT 12",
+    "SELECT content,message_type FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
+    "AND direction='incoming' AND author='client' ORDER BY id ASC LIMIT 13",
     [message.channel,message.externalUserId,incomingId]);
-  return rows.some(({content})=>contactIntent(content).kind==="decline" ||
-    isContinueWithAiConfirmation(content) || /^\s*(?:1|cancelar|no|mejor no)[.!]?\s*$/i.test(content));
+  // Fail closed on overflow, media, withdrawals and unresolved follow-ups.
+  return rows.length>12 || rows.some(({content,message_type})=>
+    (message_type && message_type!=="text") || !preservesContact(content));
 }
 
 export async function hasFollowingStayFragment(message,incomingId,db=pool) {
@@ -1860,6 +1861,12 @@ export async function processMetaMessage(message, overrides = {}) {
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
       let choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
+      // Only the newer turn should ask for clarification, never the stale request.
+      const previous=choiceHistory?.at(-1);
+      if (!choice && previous?.author==="client" && intent.kind==="none" &&
+          contactIntent(previous.content).authorized && !preservesContact(message.text) &&
+          /^(?:espera|un momento|no se|no estoy segur[oa]|tal vez|quiz[aá]s|mejor despu[eé]s|todav[ií]a no)[.!… ]*$/i.test(message.text.trim()))
+        choice="clarify";
       if(choice==="human" && intent.kind==="decline")choice="ai";
       if(choice==="human" && intent.kind==="information")choice="clarify";
       const selectedAdvisor = choice==="human" && /^\s*(?:(?:opci[oó]n|option|op[cç][aã]o)\s+)?2(?: por favor)?[.!]?\s*$/i.test(message.text);

@@ -43,6 +43,9 @@ export function contactIntent(message) {
 
 // Shared by the initial decision and the last check before queuing a notice.
 const withdrawal=[
+  /\b(?:anul|cancel|revoc|retir|suspend)(?:a|ar|en|o|amos) (?:por favor )?(?:(?:mi|la|el|este|esa|ese|su) )?(?:solicitud|aviso|contacto|autorizacion|consentimiento|peticion|pedido|derivacion|correo)\b/,
+  /\bno (?:le |les |me |nos )?(?:avis|notifiqu|envi|mand|inform|escrib)(?:e|es|en|ar)\b/,
+  /\bya (?:(?:lo |se )?(?:resolvi|resolvimos|resolvio|solucione|soluciono)|(?:hable|hablamos) con (?:la )?recepcion)\b/,
   /\bno (?:hace falta|es necesario)(?=$| gracias| que (?:me|nos|llamen|avisen|contacten)| el (?:aviso|contacto))/,
   /\bya (?:me|nos) atendieron\b/,
   /\bcancel(?:a|en|ar) (?:el aviso|mi solicitud|la derivacion|la peticion)\b/,
@@ -57,9 +60,21 @@ function classifyClause(message) {
   const result=classifyBase(input);
   if(result.kind!=="none" && result.kind!=="unclear")return result;
   const text=normalize(input).replace(/\b(?:administrador[ae]?|duen[ao]|encargad[ao])\b/g,"encargado");
-  const directConnect=/^(?:por favor )?me (?:puede[ns]?|podria[ns]?) poner en contacto con (?:el |la |una? )?(?:recepcion|asesora?|encargado|agente|persona)\b/;
+  const attended=/^(?:por favor )?(?:me gustaria|quiero|necesito|quisiera|deseo) que (?:me|nos) (?:atienda|atendiera|atendiese)n? (?:una? |la |el )?(?:persona|asesora?|recepcion|agente|encargado)\b/;
+  const directConnect=/^(?:por favor )?me (?:(?:puede[ns]?|podria[ns]?) poner|pone[ns]?) en contacto con (?:el |la |una? )?(?:recepcion|asesora?|encargado|agente|persona)\b/;
   const personalCallback=/^(?:por favor )?(?:quiero|quisiera|deseo|necesito|me gustaria) que (?:una? |el |la )?(?:asesora?|encargado|agente) (?:me|nos) (?:escriba|llame|contacte)\b/;
   const connect=/\b(?:(?:(?:pueden?|podrian?) (?:ponerme|ponernos)|pong(?:an|a|as)?me|ponme) en contacto|me contacta[ns]?) con (?:el |la |un |una )?(?:recepcion|asesora?|encargado|agente|persona)\b/;
   const staffCalls=/\bque (?:alguien de |una? (?:asesora?|persona) de )?recepcion (?:me|nos) (?:escriba|llame|contacte)n?\b/;
-  return directConnect.test(text) || personalCallback.test(text) || connect.test(text) || staffCalls.test(text) ? {kind:"request",authorized:true} : result;
+  return attended.test(text) || directConnect.test(text) || personalCallback.test(text) || connect.test(text) || staffCalls.test(text) ? {kind:"request",authorized:true} : result;
+}
+
+// Only clearly supplementary turns preserve an already reviewed request.
+// A new request needs its own review. Never reuse approval for unknown text.
+export function preservesContact(content) {
+  const t=normalize(content);
+  if (!t || t.length>120 || /[?¿]/.test(content) || contactIntent(content).kind==="decline") return false;
+  return /^(?:muchas gracias|gracias|ok|perfecto|de acuerdo|si por favor|por favor que me (?:llamen|escriban|contacten))$/.test(t) ||
+    (/^(?:me llamo|mi nombre es) [a-z]+(?: [a-z]+){0,3}$/.test(t) && !/\b(?:no|sin|pero|espera|alto|basta|olvida|cancelar)\b/.test(t)) ||
+    /^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t) ||
+    /^(?:es )?para (?:hoy|manana|pasado manana|(?:el )?\d{1,2} de [a-z]+)$/.test(t);
 }

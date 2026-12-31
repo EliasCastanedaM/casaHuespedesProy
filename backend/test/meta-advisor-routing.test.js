@@ -100,6 +100,16 @@ for(const channel of ["whatsapp","instagram","facebook"]){
       ["¿Me puedes poner en contacto con un asesor?","decline",false,1],
       ["Pásenme con una persona. Pensándolo bien, no hace falta","request",false,0],
       ["Si escribo «quiero hablar con un asesor», ¿qué sucede?","request",false,0],
+      ...[
+        "Ya no, gracias","Por favor anula la solicitud","No avises a recepción","No mandes el correo",
+        "Déjalo así","Ya lo resolví","Retiro mi autorización","No quiero que avisen a nadie",
+        "No hace falta 😊","No envíes ninguna solicitud","Ya hablé con recepción, gracias","Sigo contigo"
+      ].map(later=>[request,"request",false,1,later]),
+      ...["Gracias","Mi nombre es Ana","Es para mañana","Por favor, que me llamen"]
+        .map(later=>[request,"request",true,1,later]),
+      ["Espera","request",false,0],
+      ["¿Me pones en contacto con un asesor?","timeout",false,1],
+      ["Me gustaría que me atendiera una persona","decline",false,1],
       [request,"decline",false,1],[request,"information",false,1],
       [request,"unclear",false,1],[request,"timeout",false,1],
       [request,"request",true,1],[request,"request",false,1,"Mejor no, sigo contigo"],
@@ -110,7 +120,7 @@ for(const channel of ["whatsapp","instagram","facebook"]){
       const events=[],sent=[];
       await processMetaMessage({channel,externalUserId:"sample",messageId:"synthetic",messageType:"text",text},{
         claim:async()=>({id:44}),getHandoff:async()=>false,
-        loadHistory:async()=>[{author:"assistant",content:reservationChoiceOffer()}],
+        loadHistory:async()=>text==="Espera" ? [{author:"client",content:request}] : [{author:"assistant",content:reservationChoiceOffer()}],
         reviewContact:async({message})=>{
           events.push("review");
           assert.equal(message,text);
@@ -128,7 +138,21 @@ for(const channel of ["whatsapp","instagram","facebook"]){
       });
       assert.deepEqual(events,[...(calls?["review"]:[]),...(permitted?["notify","manual"]:[])],text);
       if(text===request && ["timeout","unclear","information"].includes(verdict))assert.equal(sent[0],reservationChoiceOffer());
-      if(later)assert.equal(sent.length,0,later);
+      if(text==="Espera")assert.deepEqual(sent,[reservationChoiceOffer()]);
+      if(later)assert.equal(sent.length,Number(permitted),later);
     }
   });
 }
+
+test("un turno ambiguo, multimedia o un lote incompleto suspende el aviso anterior",async()=>{
+  const check=rows=>contactWithdrawn({channel:"instagram",externalUserId:"sample"},1,
+    {query:async()=>({rows})});
+  const ok={content:"Gracias",message_type:"text"};
+  assert.equal(await check([ok,{content:"Mi nombre es Ana"}]),false);
+  for(const later of ["Un momento","No sigas con esto","Lo pensaré","Espera","Por ahora prefiero dejarlo aquí",
+      "Mi nombre es Ana, no","¿Para mañana?","Para 15 personas"]){
+    assert.equal(await check([ok,{content:later},ok]),true,later);
+  }
+  assert.equal(await check([{...ok,message_type:"audio"}]),true);
+  assert.equal(await check(Array(13).fill(ok)),true);
+});
