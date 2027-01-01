@@ -566,3 +566,50 @@ test("el filtro de avisos separa revisiones y problemas de entrega de las cancel
   assert.ok(query.sql.includes("notice.notify_status IN ('review','failed','uncertain')"));
   assert.ok(query.sql.includes("notice.notify_status AS assistance_status"));
 });
+
+for(const channel of ["whatsapp","instagram","facebook"]){
+  const before=async texts=>pendingContact({channel,text:ask,externalUserId:"test"},1,
+    {query:async()=>({rows:makeHistory(channel,texts).reverse().slice(1)})});
+  const prepare=async(texts,after=true)=>prepareHumanAssistanceEmail(1,
+    {query:async()=>({rows:makeHistory(channel,texts,after)})});
+
+  test(channel+" · una pausa junto al nombre bloquea el aviso incluso sin coma",async()=>{
+    for(const name of ["Soy Ana","Mi nombre es Ana","Me llamo José"]){
+      for(const phrase of ["esperen por favor","paren por favor","tengo dudas","aguarden por favor","aún dudo","estoy indecisa","todavía dudo","estoy dudando",", esperen por favor"]){
+        const text=name+" "+phrase;
+        assert.equal(await before([text]),null,text);
+        for(const after of [true,false])assert.equal((await prepare([text],after)).status,"review",text);
+      }
+    }
+    assert.equal((await prepare(["Soy Ana María"])).status,"ready");
+  });
+
+  test(channel+" · cambiar de medio conserva una solicitud previa y respeta una retirada posterior",async()=>{
+    for(const change of ["No me llamen, solo escríbanme por WhatsApp","No por teléfono, solo por chat","No me escriban por WhatsApp, prefiero llamada"]){
+      assert.equal(isHumanHandoffRequest(change),false);
+      assert.ok(await before([change]));
+      for(const after of [true,false]){
+        const result=await prepare([change],after);
+        assert.equal(result.status,"ready");
+        assert.ok(result.email.html.includes("Cambio de canal solicitado:"));
+        assert.ok(result.email.html.includes(change));
+      }
+      assert.equal((await prepare([change,"No me contacten"])).status,"cancelled");
+      assert.equal((await prepare(["No me contacten",change])).status,"cancelled");
+    }
+    for(const veto of ["No por WhatsApp ni por teléfono","No me llamen","No me contacten solo por WhatsApp","No me llamen solo por WhatsApp, mejor no"]){
+      assert.equal(await before([veto]),null,veto);
+      assert.equal((await prepare([veto])).email,undefined,veto);
+    }
+  });
+
+  test(channel+" · las respuestas de cortesía no desplazan datos del resumen",async()=>{
+    const details=["Soy Lucía","Somos 3 adultos","Llegamos mañana","2 noches","Por WhatsApp","Por la tarde"];
+    for(const ack of ["Ok","Gracias","De acuerdo","Perfecto"]){
+      const result=await prepare([...details,...Array(50).fill(ack)]);
+      assert.equal(result.status,"ready");
+      for(const detail of [ask,...details])assert.ok(result.email.html.includes(detail),detail);
+    }
+    assert.equal((await prepare(Array(61).fill("Por WhatsApp"))).status,"review");
+  });
+}

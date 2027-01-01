@@ -1,5 +1,5 @@
 import { isHumanAssistanceRequest, isHumanContactConfirmation } from "../ai/ai.human-assistance.js";
-import { contactIntent, followUpKind } from "../ai/ai.contact-intent.js";
+import { contactIntent, followUpKind, contactChannelChange } from "../ai/ai.contact-intent.js";
 import { extractFacts } from "../availabilityInterest/interest.logic.js";
 const escapeHtml = (value) => String(value ?? "Sin datos")
   .replace(/[&<>"']/g, (char) => ({
@@ -8,16 +8,25 @@ const escapeHtml = (value) => String(value ?? "Sin datos")
 
 const clean = (value, limit = 1200) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 
+function isCourtesy(content){
+  return /^(?:(?:muchas |mil )?gracias|ok|perfecto|de acuerdo)[.! ]*$/i.test(String(content).trim());
+}
+
 export function buildHumanAssistanceEmail({ channel, externalUserId, customerName, messages = [] }) {
   const panelUrl = "https://www.casahuespedespimentel.com/admin/mensajes?channel=" +
     encodeURIComponent(channel) + "&contact=" + encodeURIComponent(externalUserId);
   const original=messages.find(m=>m.original);
-  const recent=messages.slice(-8);
-  if(original && !recent.includes(original)){
-    // Keep the initial request, then useful details before repetitive courtesy messages.
-    const details=messages.filter(m=>m.subsequent && !/^(?:muchas |mil )?gracias[.! ]*$/i.test(m.content));
-    recent.splice(0,recent.length,original,...details.slice(-7));
-  }
+  // Keep the request and all substantive follow-ups in chronological order.
+  // Never let acknowledgments evict a name, date or contact restriction.
+  const acknowledgments=new Set();
+  const recent=original ? messages.filter(m=>{
+    if(!m.subsequent || !isCourtesy(m.content))return true;
+    const key=m.content.toLowerCase().replace(/[.! ]+/g,"");
+    if(acknowledgments.has(key))return false;
+    acknowledgments.add(key);
+    return true;
+  }) : messages.slice(-8);
+  const preference=recent.findLast(m=>m.subsequent && contactChannelChange(m.content));
   const guest = recent.filter(m => m.direction === "incoming").map(m => clean(m.content, 350));
   const facts = extractFacts(guest);
   const details = [facts.room_name, facts.dates_text, facts.guests_text, facts.preferences_text].filter(Boolean);
@@ -42,7 +51,7 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   const phone = String(externalUserId ?? "").trim().replace(/^\+/, "");
   const validWhatsApp = channel === "whatsapp" && /^[1-9]\d{8,14}$/.test(phone);
   const draftText = "Hola, le saluda Pepe, de Casa Huéspedes Pimentel. ¿Con quién tengo el gusto? Cuénteme, ¿en qué puedo ayudarle?";
-  const draftUrl = validWhatsApp ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
+  const draftUrl = validWhatsApp && !preference ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
   const transcript = summary.split("\n").map(escapeHtml).join("<br>");
   const html = "<div style='font-family:Arial,sans-serif;color:#263238;max-width:680px;margin:auto'>" +
     "<h1 style='color:#003647'>Solicitud de atención humana</h1>" +
@@ -51,6 +60,7 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
     "<br><b>Canal:</b> " + escapeHtml(channel) +
     "<br><b>Contacto:</b> " + escapeHtml(externalUserId) +
     "<br><b>Última duda:</b> " + escapeHtml(latestQuestion) + "</p>" +
+    (preference ? "<p><b>Cambio de canal solicitado:</b> "+escapeHtml(preference.content)+"</p>" : "") +
     "<h2>Resumen reciente</h2><div style='padding:14px;background:#f5f5f2;border-radius:8px'>" + transcript + "</div>" +
     "<p><a href='" + escapeHtml(panelUrl) + "' style='display:inline-block;background:#003647;color:white;padding:13px 18px;text-decoration:none;border-radius:6px;font-weight:bold'>Abrir conversación en el panel</a></p>" +
     (draftUrl ? "<p><a href='" + escapeHtml(draftUrl) + "' style='display:inline-block;background:#167944;color:white;padding:13px 18px;text-decoration:none;border-radius:6px;font-weight:bold'>Preparar respuesta por WhatsApp</a></p><p style='font-size:12px;color:#52605a'>El mensaje queda como borrador y debe revisarse y enviarse manualmente.</p>" : "") +
@@ -131,7 +141,7 @@ export async function assessFollowUps(message,rows,review,reason){
 }
 
 // The request is always selected by its own id. Only the optional context
-// preceding it is limited. The final seven summary slots never gate consent.
+// preceding it is limited. The summary never gates consent.
 export async function prepareHumanAssistanceEmail(id,db,review){
   const read=async()=> (await db.query(
     `SELECT src.channel, src.external_user_id, c.customer_name, c.handoff_active,
@@ -163,6 +173,9 @@ export async function prepareHumanAssistanceEmail(id,db,review){
     const message={channel:original.channel,externalUserId:original.external_user_id,text:original.content};
     const decision=await assessFollowUps(message,messages.filter(m=>m.subsequent),review,original.request_kind);
     if(decision.status!=="ready")return decision;
+    // Route exceptionally long histories to the panel instead of silently
+    // truncating guest instructions or creating an unbounded email.
+    if(messages.filter(m=>m.subsequent && !isCourtesy(m.content)).length>60)return {status:"review"};
     if(decision.reviewed){
       const latest=await read();
       if(JSON.stringify(rows)!==JSON.stringify(latest)){rows=latest;continue;}

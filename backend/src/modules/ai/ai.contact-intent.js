@@ -74,6 +74,8 @@ function classifyClause(message) {
 
 export function contactPaused(content) {
   const t=normalize(content);
+  // A name and a second clause often arrive together without punctuation.
+  if (/\b(?:esper(?:a|e|en|ate|ense|ame|eme|enme)|aguard(?:a|e|en)|par(?:a un momento|e|en)|paus(?:a|e|en)|deten(?:te|gan|gase|ganse)?|dud(?:o|as?|ando)|indecis[oa]|un ratito)\b/.test(t))return true;
   if (/^(?:en un rato confirmo|dejame verlo primero|todavia no se|no estoy segur[oa] aun)\b/.test(t))return true;
   // A tentative time is not an agreed time, even if classified as a date.
   if (/\b(?:tal vez|quizas?|a lo mejor|puede que|de repente|no estoy decidid[oa]|espera a que|aguanta un|dame unos|lo consultare|tengo que pensarlo|antes de decidir|aun no se|pendiente de confirmar)\b/.test(t))return true;
@@ -99,7 +101,7 @@ function knownDetail(content, initial) {
     // Do not consume a second clause as part of a name.
     const name=content.trim().replace(/[, ]+gracias[.! ]*$/i,"").replace(/[.!]+$/,"");
     return /^(?:me llamo|mi nombre es|soy) \p{L}+(?: \p{L}+){0,3}$/iu.test(name) &&
-      !/\b(?:no|sin|pero|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
+      !/\b(?:no|sin|pero|tengo|estoy|sigo|quiero|necesito|favor|porfa|aun|todavia|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
   }
   if (/^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t)) return true;
   if (/^(?:me (?:va|viene) mejor |prefiero )?por (?:whatsapp|este medio|este chat|telefono|mensaje)$/.test(t))return true;
@@ -122,11 +124,26 @@ function knownDetail(content, initial) {
     !/\b(?:personas?|adult[oa]s?|huespedes?|somos|seremos|parejas?|familias?|reservar para \d)\b/.test(prior);
 }
 
+// Only a complete, unambiguous change of medium can preserve an existing
+// request. This never supplies consent for a new handoff.
+export function contactChannelChange(content){
+  if (typeof content!=="string" || content.length>120 || /[¿?]/.test(content))return null;
+  const t=normalize(content).replace(/^por favor /,"").replace(/ (?:por favor|porfa|gracias)$/,"");
+  const change=t.match(/^no (me llamen|me llames|por telefono|me escriban por whatsapp|por whatsapp|por llamada) (?:pero |mejor )?(?:solo |prefiero )?(.+)$/);
+  if(!change)return null;
+  const [,excluded,alternative]=change;
+  if(excluded.includes("whatsapp")){
+    return /^(?:(?:llamenme|llamame|contactenme) )?(?:por )?(?:llamada|telefono)$/.test(alternative)?"voice":null;
+  }
+  return /^(?:(?:escribanme|escribeme|contactenme) )?(?:por )?(?:whatsapp|este chat|chat|mensaje)$/.test(alternative)?"text":null;
+}
+
 // Local safety decisions precede inference. Only ambiguous, filtered
 // fragments can be reviewed; no model may grant contact on its own.
 export function followUpKind(content,initial=""){
   if(typeof content!=="string" || !content.trim() || content.length>120)return "block";
   const t=normalize(content);
+  if(initial && contactChannelChange(content))return "detail";
   if(contactIntent(content).kind==="decline" || /^(?:1|no|cancelar)$/.test(t))return "withdraw";
   if(contactPaused(content))return "pause";
   if(/[?¿]/.test(content))return "block";
