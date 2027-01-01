@@ -1657,16 +1657,28 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
 }
 // A withdrawal may arrive while the independent review is running.
 // Limit the read to newer messages belonging to this chat.
-export async function pendingContact(message,incomingId,db=pool,review=reviewFollowUps,reason="guest_request") {
+export async function inspectPendingContact(message,incomingId,db=pool,review=reviewFollowUps,reason="guest_request") {
   const read=async()=> (await db.query(
     "SELECT id,content,message_type,author FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
     "AND (direction='incoming' OR author='admin') ORDER BY id ASC",
     [message.channel,message.externalUserId,incomingId])).rows;
-  const rows=await read();
-  const result=await assessFollowUps(message,rows,review,reason);
-  if(result.status!=="ready")return null;
-  if(result.reviewed && JSON.stringify(await read())!==JSON.stringify(rows))return null;
-  return {sourceId:rows.at(-1)?.id ?? incomingId,text:result.text};
+  let rows=await read();
+  for(let pass=0;pass<2;pass++){
+    const result=await assessFollowUps(message,rows,review,reason);
+    if(result.reviewed){
+      const latest=await read();
+      if(JSON.stringify(latest)!==JSON.stringify(rows)){rows=latest;continue;}
+    }
+    return {...result,sourceId:rows.at(-1)?.id ?? incomingId};
+  }
+  return {status:"superseded"};
+}
+
+// Compatibility for callers that only need to know if sending is safe.
+// The delivery path uses the full decision, never a missing value as consent.
+export async function pendingContact(...args){
+  const result=await inspectPendingContact(...args);
+  return result.status==="ready"?{sourceId:result.sourceId,text:result.text}:null;
 }
 
 export async function contactWithdrawn(message,incomingId,db=pool) {
@@ -1863,13 +1875,29 @@ export async function processMetaMessage(message, overrides = {}) {
         return {status:"handoff_active"};
       }
       let sourceId=incomingId;
-      if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn || overrides.pendingContact)){
+      if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn || overrides.pendingContact || overrides.inspectPendingContact)){
         const pending=overrides.contactWithdrawn
           ? (await overrides.contactWithdrawn(message,incomingId,dependencies.db) ? null : {sourceId:incomingId,text:message.text})
-          : await (overrides.pendingContact ?? pendingContact)(message,incomingId,dependencies.db,dependencies.reviewFollowUps,reason);
-        if(!pending || await dependencies.getHandoff(message.channel,message.externalUserId)){
+          : await (overrides.inspectPendingContact ?? overrides.pendingContact ?? inspectPendingContact)(message,incomingId,dependencies.db,dependencies.reviewFollowUps,reason);
+        if(!pending || pending.status==="cancelled"){
           await dependencies.complete(message);
           return {status:"contact_withdrawn"};
+        }
+        if(pending.status==="superseded" || await dependencies.getHandoff(message.channel,message.externalUserId)){
+          await dependencies.complete(message);
+          return {status:"contact_superseded"};
+        }
+        if(pending.status==="review"){
+          // Only persist non-actionable details of an authorized request.
+          // A question or pause instead leaves the newer chat turn in control.
+          let status="contact_clarification";
+          if(pending.reviewOnly){
+            const saved=await dependencies.notifyHumanAssistance(message,incomingId,dependencies.db,
+              pending.sourceId,grantId,reason,true);
+            status=saved===false?"contact_superseded":"contact_review";
+          }
+          await dependencies.complete(message);
+          return {status,reason};
         }
         sourceId=pending.sourceId;
         if(reason==="guest_request" && pending.text!==message.text &&
