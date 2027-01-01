@@ -1,4 +1,4 @@
-import {contactIntent,contactPaused,preservesContact,followUpKind,conflictingContactDetails} from "../ai/ai.contact-intent.js";
+import {contactIntent,contactPaused,preservesContact,followUpKind,conflictingContactDetails,ambiguousRestriction,joinChannelChange} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -1898,6 +1898,10 @@ export async function processMetaMessage(message, overrides = {}) {
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
       let choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
+      const lastClient=choiceHistory?.at(-1);
+      const combined=lastClient?.author==="client" && joinChannelChange(lastClient.content,message.text);
+      const clarifyMedium=ambiguousRestriction(message.text) || (combined && ambiguousRestriction(combined));
+      if(clarifyMedium)choice="clarify";
       // Only the newer turn should ask for clarification, never the stale request.
       if(choice==="human" && contactPaused(message.text))choice="clarify";
       if(!choice && intent.kind==="none" && choiceHistory?.at(-1)?.author==="client"){
@@ -1957,7 +1961,9 @@ export async function processMetaMessage(message, overrides = {}) {
           await dependencies.complete(message);
           return {status:"handoff_active"};
         }
-        const reply = choice === "ai" || onlyContact ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
+        const reply = clarifyMedium
+          ? "Entendido, no solicitaré una llamada. ¿Prefieres seguir aquí o que un asesor te escriba? Si deseas que te escriba, indica el medio en tu solicitud."
+          : choice === "ai" || onlyContact ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
         const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
         await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
         await dependencies.complete(message);

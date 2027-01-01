@@ -103,14 +103,15 @@ function knownDetail(content, initial) {
     // Do not consume a second clause as part of a name.
     const name=content.trim().replace(/[, ]+gracias[.! ]*$/i,"").replace(/[.!]+$/,"");
     const value=name.replace(/^(?:me llamo|mi nombre es|soy) /iu,"");
-    // Unknown trailing words may be a second instruction. Accept a single
-    // name or a conventional compound name, otherwise defer to review.
-    return value!==name && /^\p{L}+(?: (?:de |del |de la )?\p{Lu}\p{Ll}+){0,3}$/u.test(value) &&
+    // Case is not evidence of consent. Limit free text to short names
+    // including particles, and leave uncertain trailing clauses for review.
+    return value!==name && /^\p{L}+(?: (?:de |del |de la )?\p{L}+)?$/iu.test(value) &&
+      !/\b(?:luego|despues|tiempo|manana|tarde|noche|ahora|aguanta\w*|paren|esper\w*|dudo|tampoco|quizas|un|una|todavia|antes|puedo|puedes|pendiente|llam\w*|escrib\w*|contact\w*)\b/.test(normalize(value)) &&
       !/\b(?:no|sin|pero|tengo|estoy|sigo|quiero|necesito|favor|porfa|aun|todavia|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
   }
   if (/^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t)) return true;
   if (/^(?:me (?:va|viene) mejor |prefiero )?por (?:whatsapp|este medio|este chat|telefono|mensaje)$/.test(t))return true;
-  const time=t.replace(/^(?:me (?:pueden|puedes) (?:llamar|escribir|contactar)|llamame|escribeme|contactame) /,"");
+  const time=t.replace(/^(?:me (?:pueden|puedes) (?:llamar|escribir|contactar)|llamame|llamenme|escribeme|escribanme|contactame|contactenme) /,"");
   if (/^(?:(?:en|por) la (?:tarde|manana|noche)|(?:despues de|a partir de|a) las? (?:[01]?\d|2[0-3])(?: [0-5]\d)?(?: am| pm| de la tarde| de la manana| de la noche)?)$/.test(time)) return true;
   if (/^(?:(?:(?:es )?para|llegamos|llegaremos|vamos|iremos) )?(?:hoy|manana|pasado manana|(?:el )?(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2} de [a-z]+))$/.test(t)) return true;
   if (/^(?:llegamos|vamos|llegaremos) el proximo (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)$/.test(t))return true;
@@ -137,10 +138,17 @@ export function contactChannelChange(content){
   const change=t.match(/^no (me llamen|me llames|por telefono|me escriban por whatsapp|por whatsapp|por llamada) (?:pero |mejor )?(?:solo |prefiero )?(.+)$/);
   if(!change)return null;
   const [,excluded,alternative]=change;
+  // "No me llamen por WhatsApp" only forbids a call. Require explicit
+  // positive evidence of an alternative, even across adjacent messages.
+  if(!/\b(?:solo|prefiero|mejor|escribanme|escribeme|contactenme|llamenme|llamame)\b/.test(t))return null;
   if(excluded.includes("whatsapp")){
     return /^(?:(?:llamenme|llamame|contactenme) )?(?:por )?(?:llamada|telefono)$/.test(alternative)?"voice":null;
   }
   return /^(?:(?:escribanme|escribeme|contactenme) )?(?:por )?(?:whatsapp|este chat|chat|mensaje)$/.test(alternative)?"text":null;
+}
+
+export function ambiguousRestriction(content){
+  return /^(?:por favor )?no (?:me llamen|me llames|por telefono|por llamada) (?:por )?(?:whatsapp|este chat|chat|mensaje)(?: gracias| por favor)?$/.test(normalize(content));
 }
 
 // Reconstruct only adjacent, complementary parts of a channel instruction.
@@ -149,38 +157,85 @@ export function joinChannelChange(first,second){
   if(typeof first!=="string" || typeof second!=="string" ||
      !/^(?:por favor )?no (?:me llamen|me llames|por telefono|me escriban por whatsapp|por whatsapp|por llamada)$/.test(normalize(first)))return null;
   const combined=first.trim()+" "+second.trim();
-  return contactChannelChange(combined)?combined:null;
+  return contactChannelChange(combined) || ambiguousRestriction(combined) ? combined : null;
 }
 
-function contactFields(content){
-  const t=detailText(content);
-  const change=contactChannelChange(content);
-  const target=change ? t.split(/\b(?:solo|prefiero|mejor|pero)\b/).at(-1) : t;
-  const phone=t.match(/^(?:mi (?:numero|telefono|celular) es )?(\+?[\d -]{7,22})$/)?.[1].replace(/\D/g,"");
-  const medium=phone?null:change==="voice"?"voice":
-    /\bwhatsapp\b/.test(target)?"whatsapp":
-    /\b(?:telefono|llamada|llamen|llamar|llamarme)\b/.test(target)?"voice":
-    /\b(?:chat|mensaje|por aqui|este medio)\b/.test(target)?"chat":
-    /\bcorreo\b/.test(target)?"email":null;
-  const name=t.match(/^(?:me llamo|mi nombre es|soy) ([a-z ]+)$/)?.[1];
-  const hour=t.match(/\b(?:a|desde|despues de|a partir de) las? (\d{1,2}(?: \d{2})?(?: am| pm| de la tarde| de la manana| de la noche)?)$/)?.[1];
-  const day=t.match(/\b(pasado manana|hoy|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/)?.[1] ||
-    (/^(?:llegamos |para )?manana$/.test(t)?"manana":null);
-  return {medium,name,hour,day,phone};
+const stayCue=/\b(?:lleg\w*|ingreso|entrada|salida|check in|check out|alojamiento|estadia|hospedaje|noches?|reserv\w*|viaj\w*|vamos|iremos)\b/;
+const callCue=/\b(?:llam\w*|escrib\w*|contact\w*|avis\w*|telefono|whatsapp|chat|mensaje|correo)\b/;
+const periodPattern=/\b(?:por|en|de) la (manana|tarde|noche)\b/;
+const datePattern=/\b(pasado manana|manana|hoy|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/;
+
+// Keep a contact time out of the hotel date extractor. If a single clause
+// combines both subjects, preserve its transcript but never invent a date.
+export function stayText(content){
+  return String(content??"").split(/[,;\n]+/).filter(part=>{
+    const t=normalize(part);
+    if(!datePattern.test(t))return true;
+    if(callCue.test(t))return false;
+    return stayCue.test(t) || !/^(?:hoy|manana|pasado manana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo))\b/.test(t);
+  }).join(" ").replace(/\b(?:por|en|de) la ma[ñn]ana\b/giu," ");
 }
 
-// Rebuild the same state before enqueue, before delivery and in the chat.
-// A preference can narrow an existing request, never authorize one.
-export function conflictingContactDetails(parts,{ignoreName=false}={}){
-  const seen=new Map();
-  for(const part of parts){
-    for(const [field,value] of Object.entries(contactFields(part))){
-      if(!value || (ignoreName && field==="name"))continue;
-      if(seen.has(field) && seen.get(field)!==value)return true;
-      seen.set(field,value);
-    }
+function clock(t){
+  const match=t.match(/\b(?:a|desde|despues de|a partir de) las? (\d{1,2})(?: (\d{2}))?(?: (am|pm|de la tarde|de la manana|de la noche))?\b/);
+  if(!match)return {};
+  let h=Number(match[1]);
+  const minutes=Number(match[2]||0),suffix=match[3];
+  if(h>23 || minutes>59 || (suffix && (h<1 || h>12)))return {invalid:true};
+  if(suffix)h=h%12+(/pm|tarde|noche/.test(suffix)?12:0);
+  const precise=!!suffix || h>12 || h===0;
+  const band=precise?(h<12?"manana":h<18?"tarde":"noche"):null;
+  return {hour:(precise?"24h":"12h")+":"+h+":"+minutes,band};
+}
+
+// Parse each turn once per decision. Arrival and callback dates are
+// different dimensions, even when both refer to the same weekday.
+export function contactPlan(parts){
+  const fields={},conflicts=new Set(),schedule=[];
+  let preference=null;
+  function add(key,value){
+    if(!value)return;
+    if(fields[key] && fields[key]!==value)conflicts.add(key);
+    else fields[key]=value;
   }
-  return false;
+  for(const part of parts){
+    const t=detailText(part);
+    if(!t)continue;
+    const change=contactChannelChange(part);
+    if(change)preference=part;
+    if(ambiguousRestriction(part))conflicts.add("medium");
+    const phone=t.match(/^(?:mi (?:numero|telefono|celular) es )?(\+?[\d -]{7,22})$/)?.[1].replace(/\D/g,"");
+    if(phone){add("phone",phone);continue;}
+    const name=t.match(/^(?:me llamo|mi nombre es|soy) ([a-z ]+)$/)?.[1];
+    if(name){add("name",name);continue;}
+    const voice=change?change==="voice":/\b(?:telefono|llamada|llamen|llamame|llamenme|llamar|llamarme)\b/.test(t);
+    const written=change?change==="text":/\b(?:escrib\w*|mensaje|chat|por aqui|este medio|correo)\b/.test(t);
+    if(voice)add("mode","voice");
+    if(written || (!change && !voice && /\bwhatsapp\b/.test(t)))add("mode","text");
+    if(!voice){
+      if(/\bwhatsapp\b/.test(t))add("medium","whatsapp");
+      if(/\b(?:chat|por aqui|este medio)\b/.test(t))add("medium","chat");
+      if(/\bcorreo\b/.test(t))add("medium","email");
+    }
+    const date=t.replace(periodPattern,"").match(datePattern)?.[1];
+    const stay=(stayCue.test(t.replace(periodPattern,"")) || /^(?:es )?para (?:el |hoy|manana|pasado manana)/.test(t)) && !callCue.test(t);
+    const period=t.match(periodPattern)?.[1];
+    const {hour,band,invalid}=clock(t);
+    if(invalid)conflicts.add("hour");
+    if(!stay && (t.match(/\b(?:manana|tarde|noche)\b/g)||[]).length>1 &&
+        /\b(?:por|en|de) la (?:manana|tarde|noche)\b.*\b(?:manana|tarde|noche)\b/.test(t))conflicts.add("period");
+    if(stay){add("arrival",date);continue;}
+    add("day",date);
+    add("hour",hour);
+    add("period",period);
+    add("period",band);
+    if(hour || period || date)schedule.push(part);
+  }
+  return {fields,conflicts,schedule:[...new Set(schedule)],preference};
+}
+
+export function conflictingContactDetails(parts){
+  return contactPlan(parts).conflicts.size>0;
 }
 
 // Local safety decisions precede inference. Only ambiguous, filtered
@@ -188,6 +243,7 @@ export function conflictingContactDetails(parts,{ignoreName=false}={}){
 export function followUpKind(content,initial=""){
   if(typeof content!=="string" || !content.trim() || content.length>120)return "block";
   const t=normalize(content);
+  if(ambiguousRestriction(content))return "pause";
   if(initial && contactChannelChange(content))return "detail";
   if(contactIntent(content).kind==="decline" || /^(?:1|no|cancelar)$/.test(t))return "withdraw";
   if(contactPaused(content))return "pause";

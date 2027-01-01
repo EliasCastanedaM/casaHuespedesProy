@@ -1,5 +1,5 @@
 import { isHumanAssistanceRequest, isHumanContactConfirmation } from "../ai/ai.human-assistance.js";
-import { contactIntent, followUpKind, contactChannelChange, joinChannelChange, conflictingContactDetails } from "../ai/ai.contact-intent.js";
+import { contactIntent, followUpKind, contactPlan, stayText, joinChannelChange } from "../ai/ai.contact-intent.js";
 import { extractFacts } from "../availabilityInterest/interest.logic.js";
 const escapeHtml = (value) => String(value ?? "Sin datos")
   .replace(/[&<>"']/g, (char) => ({
@@ -26,7 +26,7 @@ function contactTurns(rows){
   return turns;
 }
 
-export function buildHumanAssistanceEmail({ channel, externalUserId, customerName, messages = [] }) {
+export function buildHumanAssistanceEmail({ channel, externalUserId, customerName, messages = [], plan }) {
   const panelUrl = "https://www.casahuespedespimentel.com/admin/mensajes?channel=" +
     encodeURIComponent(channel) + "&contact=" + encodeURIComponent(externalUserId);
   const original=messages.find(m=>m.original);
@@ -40,11 +40,12 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
     acknowledgments.add(key);
     return true;
   }) : messages.slice(-8);
-  const preference=contactTurns(messages.filter(m=>m.subsequent)).findLast(m=>contactChannelChange(m.content));
-  const verifyName=original?.request_kind==="special_stay" &&
-    conflictingContactDetails([original.content,...contactTurns(messages.filter(m=>m.subsequent)).map(m=>m.content)]);
   const guest = recent.filter(m => m.direction === "incoming").map(m => clean(m.content, 350));
-  const facts = extractFacts(guest);
+  const context=plan ?? contactPlan(original ? [original.content,
+    ...contactTurns(messages.filter(m=>m.subsequent)).map(m=>m.content)] : guest);
+  const {preference,schedule,fields}=context;
+  const verifyName=context.conflicts.has("name");
+  const facts = extractFacts(guest.map(stayText));
   const details = [facts.room_name, facts.dates_text, facts.guests_text, facts.preferences_text].filter(Boolean);
   const relevant = guest.filter(t => !isHumanContactConfirmation(t) &&
     (!isHumanAssistanceRequest(t) || /(?:precio|reserva|tarifa|pago|habitación|disponibilidad|fecha|mascota|ingreso|salida)/i.test(t)) &&
@@ -67,7 +68,7 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   const phone = String(externalUserId ?? "").trim().replace(/^\+/, "");
   const validWhatsApp = channel === "whatsapp" && /^[1-9]\d{8,14}$/.test(phone);
   const draftText = "Hola, le saluda Pepe, de Casa Huéspedes Pimentel. ¿Con quién tengo el gusto? Cuénteme, ¿en qué puedo ayudarle?";
-  const draftUrl = validWhatsApp && !preference && !verifyName ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
+  const draftUrl = validWhatsApp && !preference && !verifyName && fields.mode!=="voice" && !["email","chat"].includes(fields.medium) ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
   const transcript = summary.split("\n").map(escapeHtml).join("<br>");
   const html = "<div style='font-family:Arial,sans-serif;color:#263238;max-width:680px;margin:auto'>" +
     "<h1 style='color:#003647'>Solicitud de atención humana</h1>" +
@@ -77,7 +78,8 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
     "<br><b>Canal:</b> " + escapeHtml(channel) +
     "<br><b>Contacto:</b> " + escapeHtml(externalUserId) +
     "<br><b>Última duda:</b> " + escapeHtml(latestQuestion) + "</p>" +
-    (preference ? "<p><b>Cambio de canal solicitado:</b> "+escapeHtml(preference.content)+"</p>" : "") +
+    (preference ? "<p><b>Cambio de canal solicitado:</b> "+escapeHtml(preference)+"</p>" : "") +
+    (schedule.length ? "<p><b>Horario de contacto indicado:</b> "+escapeHtml(schedule.join(" · "))+"</p>" : "") +
     "<h2>Resumen reciente</h2><div style='padding:14px;background:#f5f5f2;border-radius:8px'>" + transcript + "</div>" +
     "<p><a href='" + escapeHtml(panelUrl) + "' style='display:inline-block;background:#003647;color:white;padding:13px 18px;text-decoration:none;border-radius:6px;font-weight:bold'>Abrir conversación en el panel</a></p>" +
     (draftUrl ? "<p><a href='" + escapeHtml(draftUrl) + "' style='display:inline-block;background:#167944;color:white;padding:13px 18px;text-decoration:none;border-radius:6px;font-weight:bold'>Preparar respuesta por WhatsApp</a></p><p style='font-size:12px;color:#52605a'>El mensaje queda como borrador y debe revisarse y enviarse manualmente.</p>" : "") +
@@ -145,8 +147,8 @@ export async function assessFollowUps(message,rows,review,reason){
   if(status!=="ready")return {status};
   // A special stay still needs staff review if only the names disagree.
   // Never bypass a conflict in the contact medium, number or schedule.
-  if(conflictingContactDetails([message.text,...turns.map(row=>row.content)],
-      {ignoreName:reason==="special_stay"}))return {status:"review"};
+  const plan=contactPlan([message.text,...turns.map(row=>row.content)]);
+  if([...plan.conflicts].some(key=>key!=="name" || reason!=="special_stay"))return {status:"review"};
   let reviewed=false;
   for(let offset=0;offset<checks.length;offset+=7){
     const batch=checks.slice(offset,offset+7);
@@ -159,7 +161,7 @@ export async function assessFollowUps(message,rows,review,reason){
     if(labels.includes("withdraw"))return {status:"cancelled"};
     if(batch.some((x,i)=>labels[i]!== (x.kind==="detail"?"other":x.kind)))return {status:"review"};
   }
-  return {status,text,reviewed};
+  return {status,text,reviewed,plan};
 }
 
 // The request is always selected by its own id. Only the optional context
@@ -203,7 +205,7 @@ export async function prepareHumanAssistanceEmail(id,db,review){
       if(JSON.stringify(rows)!==JSON.stringify(latest)){rows=latest;continue;}
     }
     return {status:"ready",email:buildHumanAssistanceEmail({
-      ...message,customerName:original.customer_name,messages
+      ...message,customerName:original.customer_name,messages,plan:decision.plan
     })};
   }
   return {status:"review"};
