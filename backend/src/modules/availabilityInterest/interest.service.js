@@ -1,5 +1,6 @@
 import {localized, variants} from "../ai/guest-language.js";
-import { loadHumanAssistanceEmail } from "../meta/meta.human-assistance-email.js";
+import {reviewFollowUps} from "../ai/ai.service.js";
+import { prepareHumanAssistanceEmail } from "../meta/meta.human-assistance-email.js";
 import {pool} from "../../config/db.js";
 import {env} from "../../config/env.js";
 import {enabled,consent,decline,directInterest,hasOffer,extractFacts,missing,REGISTERED,result,offerForAnswer,INVITE} from "./interest.logic.js";
@@ -166,14 +167,14 @@ export async function processInterestEmails(db=pool,send=sendInterestEmail){
  return drainEmailQueue(db,send,false);
 }
 
-export async function processHumanAssistanceEmails(db=pool){
+export async function processHumanAssistanceEmails(db=pool,review=reviewFollowUps){
  if(process.env.CHP_AVAILABILITY_EMAIL_ENABLED==="false")return;
  return drainEmailQueue(db,async row=>{
-   let email;
-   try { email=await loadHumanAssistanceEmail(row.id,db); }
+   let decision;
+   try { decision=await prepareHumanAssistanceEmail(row.id,db,review); }
    catch { throw Object.assign(new Error("Historial no disponible"),{retryable:true,definitive:true,history:true}); }
-   if(!email)return null;
-   return sendHotelEmail(email);
+   if(decision.status!=="ready")return decision;
+   return sendHotelEmail(decision.email);
  },true);
 }
 
@@ -187,13 +188,10 @@ async function drainEmailQueue(db,send,human){
   if(!row)break;
   try{
    const id=await send(row);
-   if(human && id===null){
-     // This outbox has no cancelled state. Record a terminal suppression,
-     // never an acceptance or an automatic retry.
+   if(human && ["cancelled","review","superseded"].includes(id?.status)){
      await db.query(`UPDATE public.human_assistance_emails
-       SET notify_status='failed',last_error='Aviso suprimido por cambio de contexto antes del envío',
-           locked_at=NULL,updated_at=now()
-       WHERE id=$1 AND notify_status='sending'`,[row.id]);
+       SET notify_status=$2,last_error=NULL,locked_at=NULL,updated_at=now()
+       WHERE id=$1 AND notify_status='sending'`,[row.id,id.status]);
      continue;
    }
    if (human) {

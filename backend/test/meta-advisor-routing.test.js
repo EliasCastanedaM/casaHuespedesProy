@@ -144,7 +144,7 @@ for(const channel of ["whatsapp","instagram","facebook"]){
   });
 }
 
-test("un turno ambiguo, multimedia o un lote incompleto suspende el aviso anterior",async()=>{
+test("un turno ambiguo o multimedia detiene el aviso incluso en secuencias largas",async()=>{
   const check=rows=>contactWithdrawn({channel:"instagram",externalUserId:"sample"},1,
     {query:async()=>({rows})});
   const ok={content:"Gracias",message_type:"text"};
@@ -154,7 +154,8 @@ test("un turno ambiguo, multimedia o un lote incompleto suspende el aviso anteri
     assert.equal(await check([ok,{content:later},ok]),true,later);
   }
   assert.equal(await check([{...ok,message_type:"audio"}]),true);
-  assert.equal(await check(Array(13).fill(ok)),true);
+  assert.equal(await check(Array(13).fill(ok)),false);
+  assert.equal(await check([ok,{content:"Mejor no"},...Array(13).fill(ok)]),true);
 });
 
 import {pendingContact} from "../src/modules/meta/meta.service.js";
@@ -223,7 +224,7 @@ for(const channel of ["whatsapp","instagram","facebook"]){
     assert.deepEqual(approved.events,[50,"manual"]);
     const email=await loadHumanAssistanceEmail(approved.events[0],{query:async(_,args)=>{
       assert.deepEqual(args,[50]);
-      return {rows:[request,...details].reverse().map(content=>({channel,content,direction:"incoming",external_user_id:"synthetic"}))};
+      return {rows:[request,...details].map((content,i)=>({channel,content,direction:"incoming",external_user_id:"synthetic",original:i===0,subsequent:i>0,after_enqueue:false})).reverse()};
     }});
     for(const part of [request,...details])assert.ok(email.html.includes(part),part);
     for(const last of ["Me arrepentí","No avises","Tengo una duda antes","Soy Ana, mejor no","¿Para mañana?"]){
@@ -450,7 +451,10 @@ test("la cola suprime el aviso retirado antes de entregar al proveedor",async t=
         return {rows:[{id:40,attempts:1}]};
       }
       if(sql.includes("SELECT src.channel"))return {rows:[{...detail,...update,after_enqueue:true},detail,original]};
-      if(sql.includes("Aviso suprimido")){assert.deepEqual(args,[40]);suppressed=true;}
+      if(sql.includes("SET notify_status=$2,last_error=NULL")){
+        const expected=update.author==="admin"?"superseded":update.content==="No me contacten"?"cancelled":"review";
+        assert.deepEqual(args,[40,expected]);suppressed=true;
+      }
       return {rows:[]};
     }});
     assert.equal(suppressed,true);
@@ -489,4 +493,76 @@ test("el reintento con un dato nuevo no duplica ni confirma de nuevo un aviso pe
     assert.equal((await processMetaMessage(message,hooks)).status,"contact_withdrawn");
     assert.equal(attempts.length,2);
   }
+});
+
+import {prepareHumanAssistanceEmail} from "../src/modules/meta/meta.human-assistance-email.js";
+import {listConversations} from "../src/modules/meta/meta.service.js";
+
+const queueExamples={
+stop:['Ya no quiero el aviso','Por favor no me llamen','No contacten a recepción','Olvida mi pedido','Cancelación por favor','Desisto de la solicitud','Lo resolví, gracias','Por ahora no','No gracias','Cancela todo','No por WhatsApp ni por teléfono','Ya me atendió Pepe'],
+pause:['En un rato confirmo','No estoy seguro aún','Déjame verlo primero','Espera, por favor','Tal vez por la tarde','Todavía no sé'],
+channel:['Por WhatsApp','Por este chat','Prefiero que me contacten por WhatsApp','Me viene bien por teléfono','Escríbanme por aquí','Al mismo número por favor'],
+time:['A las 5','El domingo','El viernes por la tarde','Me acomoda al mediodía','En horario de oficina','A eso de las seis'],
+detail:['Muchas gracias','Mi nombre es Luis','Somos dos adultos','Voy con mi esposa','Soy José Pérez','Llegamos mañana']}
+
+function makeHistory(channel,texts,after=true){
+  return [ask,...texts].map((content,i)=>({
+    id:i+1,channel,external_user_id:"test",author:"client",message_type:"text",
+    direction:"incoming",handoff_active:true,content,original:i===0,subsequent:i>0,after_enqueue:i>0 && after
+  })).reverse();
+}
+
+for(const channel of ["whatsapp","instagram","facebook"]){
+  test(channel+" · se aplica la misma decisión a 36 aclaraciones antes y después de encolar",async()=>{
+    for(const [kind,items] of Object.entries(queueExamples))for(const content of items){
+      const review=async()=>[kind];
+      const status=kind==="stop"?"cancelled":kind==="pause"?"review":"ready";
+      const pending=await pendingContact({channel,text:ask,externalUserId:"test"},1,
+        {query:async()=>({rows:[{id:2,content}]})},review);
+      assert.equal(!!pending,status==="ready",content);
+      for(const after of [false,true]){
+        const decision=await prepareHumanAssistanceEmail(1,
+          {query:async()=>({rows:makeHistory(channel,[content],after)})},review);
+        assert.equal(decision.status,status,content);
+        if(status==="ready"){
+          assert.ok(decision.email.html.includes(ask));
+          assert.ok(decision.email.html.includes(content));
+        }else assert.equal(decision.email,undefined);
+      }
+    }
+  });
+}
+
+test("la solicitud original y una retirada intermedia sobreviven al límite del resumen",async()=>{
+  for(const n of [7,8,13,50]){
+    const texts=["Soy Lucía",...Array(n).fill("Gracias")];
+    const db={query:async()=>({rows:makeHistory("whatsapp",texts)})};
+    const approved=await prepareHumanAssistanceEmail(1,db);
+    assert.equal(approved.status,"ready");
+    assert.ok(approved.email.html.includes(ask));
+    assert.ok(approved.email.html.includes("Soy Lucía"));
+    texts.splice(1,0,"No me contacten");
+    assert.equal((await prepareHumanAssistanceEmail(1,db)).status,"cancelled");
+  }
+});
+
+test("la cola revisa cambios durante la clasificación y conserva la duda si falla el modelo",async()=>{
+  const texts=["Me acomoda al mediodía"];
+  const db={query:async()=>({rows:makeHistory("instagram",texts)})};
+  assert.equal((await prepareHumanAssistanceEmail(1,db,async()=>{throw Error("offline")})).status,"review");
+  assert.equal((await prepareHumanAssistanceEmail(1,db,async()=>["channel"])).status,"review");
+  const withdrawal=await prepareHumanAssistanceEmail(1,db,async()=>{
+    texts.push("No me contacten");
+    return ["time"];
+  });
+  assert.equal(withdrawal.status,"cancelled");
+  assert.equal(withdrawal.email,undefined);
+});
+
+test("el filtro de avisos separa revisiones y problemas de entrega de las cancelaciones",async()=>{
+  let query;
+  await listConversations({query:async(sql,args)=>{query={sql,args};return {rows:[]};}},{status:"notice_review"});
+  assert.equal(query.args[2],"notice_review");
+  assert.ok(query.sql.includes("notice.notify_status IN ('review','failed','uncertain')"));
+  assert.ok(query.sql.includes("notice.notify_status AS assistance_status"));
 });

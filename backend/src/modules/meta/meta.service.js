@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import { getGeneralAttention } from "./meta.attention.js";
 import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation, validSocialBrochureInbound, socialBrochurePayload } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
-import { enqueueHumanAssistanceEmail } from "./meta.human-assistance-email.js";
+import { enqueueHumanAssistanceEmail, assessFollowUps, classifyUpdates } from "./meta.human-assistance-email.js";
 import { pool } from "../../config/db.js";
 import {
   generateAiReply, reviewContact, reviewFollowUps,
@@ -662,7 +662,7 @@ export async function getConversationDashboard(db = pool) {
 
 export async function listConversations(db = pool, options = {}) {
   const allowedChannels = new Set(["instagram", "facebook", "whatsapp"]);
-  const allowedStatuses = new Set(["all", "ai", "manual", "resolved", "unanswered", "overdue", "failed"]);
+  const allowedStatuses = new Set(["all", "ai", "manual", "resolved", "unanswered", "overdue", "failed", "notice_review"]);
   const channel = allowedChannels.has(options.channel) ? options.channel : null;
   const status = allowedStatuses.has(options.status) ? options.status : "all";
   const search = String(options.search || "").trim().slice(0, 100);
@@ -676,6 +676,7 @@ export async function listConversations(db = pool, options = {}) {
             m.content AS last_message, m.author AS last_author,
             m.direction AS last_direction, m.message_type AS last_message_type,
             m.status AS last_status,
+            notice.notify_status AS assistance_status, notice.created_at AS assistance_at,
             COALESCE(m.meta_timestamp, m.created_at, c.last_message_at, c.updated_at) AS last_message_at
      FROM meta_conversations c
      LEFT JOIN ai_conversations a
@@ -687,6 +688,13 @@ export async function listConversations(db = pool, options = {}) {
        ORDER BY COALESCE(meta_timestamp, created_at) DESC, id DESC
        LIMIT 1
      ) m ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT q.notify_status,q.created_at
+       FROM public.human_assistance_emails q
+       JOIN public.meta_messages src ON src.id=q.id
+       WHERE src.channel=c.channel AND src.external_user_id=c.external_user_id
+       ORDER BY q.created_at DESC,q.id DESC LIMIT 1
+     ) notice ON TRUE
      WHERE ($1::text IS NULL OR c.channel = $1)
        AND ($2 = '' OR COALESCE(c.customer_name, '') ILIKE '%' || $2 || '%'
          OR c.external_user_id ILIKE '%' || $2 || '%'
@@ -696,6 +704,8 @@ export async function listConversations(db = pool, options = {}) {
          OR ($3 = 'ai' AND NOT c.handoff_active AND c.resolved_at IS NULL)
          OR ($3 = 'manual' AND c.handoff_active AND c.resolved_at IS NULL)
          OR ($3 = 'resolved' AND c.resolved_at IS NOT NULL)
+         OR ($3 = 'notice_review' AND c.resolved_at IS NULL
+             AND notice.notify_status IN ('review','failed','uncertain'))
          OR ($3 = 'failed' AND c.resolved_at IS NULL AND m.direction='outgoing' AND m.status='failed')
          OR ($3 = 'overdue' AND c.resolved_at IS NULL AND m.direction='incoming'
            AND m.status IN ('received','failed')
@@ -1650,41 +1660,13 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
 export async function pendingContact(message,incomingId,db=pool,review=reviewFollowUps,reason="guest_request") {
   const read=async()=> (await db.query(
     "SELECT id,content,message_type,author FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
-    "AND (direction='incoming' OR author='admin') ORDER BY id ASC LIMIT 8",
+    "AND (direction='incoming' OR author='admin') ORDER BY id ASC",
     [message.channel,message.externalUserId,incomingId])).rows;
   const rows=await read();
-  // Keep the original request in the eight-message email window.
-  if(rows.length>=8)return null;
-  let text=message.text || "";
-  const kinds=[];
-  for(const row of rows){
-    if((row.author && row.author!=="client") || (row.message_type && row.message_type!=="text"))return null;
-    const kind=followUpKind(row.content,message.text ? text : "");
-    if(!["detail","time","channel"].includes(kind))return null;
-    kinds.push(kind);
-    text+="\n"+row.content;
-  }
-  if(kinds.some(kind=>kind!=="detail")){
-    if(!message.text)return null;
-    const fragments=rows.map((row,i)=>kinds[i]==="detail"?"[dato]":row.content);
-    const labels=await classifyUpdates(review,message,reason,fragments);
-    if(!labels || kinds.some((kind,i)=>kind==="detail" ? labels[i]!=="other" : labels[i]!==kind))return null;
-    // A withdrawal, admin intervention or edit during inference invalidates this batch.
-    const current=await read();
-    if(current.length!==rows.length || current.some((r,i)=>r.id!==rows[i].id ||
-      r.content!==rows[i].content || r.author!==rows[i].author || r.message_type!==rows[i].message_type))return null;
-  }
-  // This id is a validation watermark only. The original request owns the outbox key.
-  return {sourceId:rows.at(-1)?.id ?? incomingId,text};
-}
-
-async function classifyUpdates(review,message,reason,fragments){
-  try {
-    const labels=await review({channel:message.channel,externalUserId:message.externalUserId,reason,fragments});
-    return Array.isArray(labels) && labels.length===fragments.length ? labels : null;
-  }catch{
-    return null;
-  }
+  const result=await assessFollowUps(message,rows,review,reason);
+  if(result.status!=="ready")return null;
+  if(result.reviewed && JSON.stringify(await read())!==JSON.stringify(rows))return null;
+  return {sourceId:rows.at(-1)?.id ?? incomingId,text:result.text};
 }
 
 export async function contactWithdrawn(message,incomingId,db=pool) {
@@ -1898,7 +1880,7 @@ export async function processMetaMessage(message, overrides = {}) {
       }
       // In production the durable enqueue and the per-chat takeover commit
       // together. Only an injected transport needs a separate handoff hook.
-      const queued=await dependencies.notifyHumanAssistance(message,incomingId,dependencies.db,sourceId,grantId);
+      const queued=await dependencies.notifyHumanAssistance(message,incomingId,dependencies.db,sourceId,grantId,reason);
       if(queued===false){
         await dependencies.complete(message);
         return {status:"contact_superseded"};

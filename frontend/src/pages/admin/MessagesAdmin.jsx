@@ -26,6 +26,7 @@ const STATUS_OPTIONS = [
   { id: "manual", label: "Manual" },
   { id: "unanswered", label: "Por responder" },
   { id: "overdue", label: "Más de 2 h" },
+  { id: "notice_review", label: "Avisos por revisar" },
   { id: "failed", label: "Envío fallido" },
   { id: "resolved", label: "Resueltas" },
 ];
@@ -68,6 +69,30 @@ function statusOf(conversation) {
 function awaitingReply(conversation) {
   return !conversation.resolved_at && conversation.last_direction === "incoming" &&
     ["received", "failed"].includes(conversation.last_status);
+}
+
+const NOTICE_STATES = {
+  review: ["Revisar antes de contactar", "bg-amber-100 text-amber-950"],
+  cancelled: ["Solicitud retirada", "bg-slate-100 text-slate-700"],
+  superseded: ["Aviso cerrado", "bg-slate-100 text-slate-700"],
+  failed: ["Falló el correo", "bg-red-100 text-red-900"],
+  uncertain: ["Verificar entrega antes de reenviar", "bg-amber-100 text-amber-950"],
+  pending: ["Aviso en cola", "bg-sky-100 text-sky-900"],
+  sending: ["Enviando aviso", "bg-sky-100 text-sky-900"],
+  sent: ["Correo aceptado", "bg-emerald-100 text-emerald-900"],
+};
+
+function AssistanceLabel({ conversation, compact = false }) {
+  const state = NOTICE_STATES[conversation?.assistance_status];
+  if (!state) return null;
+  const when = conversation.assistance_at && new Date(conversation.assistance_at).toLocaleString("es-PE", {
+    timeZone: "America/Lima", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+  return (
+    <span className={"mt-1 inline-block rounded px-2 py-1 text-[11px] font-semibold " + state[1]}>
+      {compact ? "Recepción" : "Último aviso a recepción"} · {state[0]}{when ? " · " + when : ""}
+    </span>
+  );
 }
 
 function StatusLabel({ conversation }) {
@@ -626,6 +651,7 @@ export default function MessagesAdmin() {
                         {conversation.last_direction === "outgoing" && conversation.last_status === "failed" &&
                           <span className="text-red-800"> · Envío fallido</span>}
                       </p>
+                      <AssistanceLabel conversation={conversation} compact />
                       <p className="mt-2 truncate text-xs text-[#66747a]">{conversation.last_message || "Sin mensajes"}</p>
                       <p className="mt-2 text-[11px] text-[#8d9899]">{formatDate(conversation.last_message_at)}</p>
                     </button>
@@ -655,6 +681,7 @@ export default function MessagesAdmin() {
                       {CHANNELS.find((item) => item.id === selected.channel)?.label || selected.channel} · {selected.external_user_id}
                     </p>
                   </div>
+                  <AssistanceLabel conversation={selected} />
                   <StatusLabel conversation={selected} />
                 </div>
 

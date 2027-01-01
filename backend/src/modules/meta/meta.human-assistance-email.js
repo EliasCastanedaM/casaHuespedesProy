@@ -11,7 +11,13 @@ const clean = (value, limit = 1200) => String(value ?? "").replace(/\s+/g, " ").
 export function buildHumanAssistanceEmail({ channel, externalUserId, customerName, messages = [] }) {
   const panelUrl = "https://www.casahuespedespimentel.com/admin/mensajes?channel=" +
     encodeURIComponent(channel) + "&contact=" + encodeURIComponent(externalUserId);
-  const recent = messages.slice(-8);
+  const original=messages.find(m=>m.original);
+  const recent=messages.slice(-8);
+  if(original && !recent.includes(original)){
+    // Keep the initial request, then useful details before repetitive courtesy messages.
+    const details=messages.filter(m=>m.subsequent && !/^(?:muchas |mil )?gracias[.! ]*$/i.test(m.content));
+    recent.splice(0,recent.length,original,...details.slice(-7));
+  }
   const guest = recent.filter(m => m.direction === "incoming").map(m => clean(m.content, 350));
   const facts = extractFacts(guest);
   const details = [facts.room_name, facts.dates_text, facts.guests_text, facts.preferences_text].filter(Boolean);
@@ -21,11 +27,12 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   const latestQuestion = [...relevant].reverse().find(t => /[¿?]/.test(t)) ||
     relevant.at(-1) || "Pidió atención humana sin precisar otra consulta.";
   // A follow-up (e.g. "por WhatsApp") must not replace the request in the email.
-  const requestIndex=guest.findLastIndex(text=>contactIntent(text).authorized ||
+  const requestIndex=original ? recent.filter(m=>m.direction==="incoming").indexOf(original) : guest.findLastIndex(text=>contactIntent(text).authorized ||
     /\b(?:reservar|reserva|alojamiento|hospedaje)\b/i.test(text));
   const hasDetails=requestIndex>=0 && requestIndex<guest.length-1;
   const summary = [
     details.length ? "Estadía mencionada: " + details.join(" · ") : "",
+    ...(hasDetails ? guest.slice(0,requestIndex).filter(t=>/reserv|alojamiento|hospedaje/i.test(t)).slice(-1).map(t=>"Consulta previa: "+t) : []),
     ...(!hasDetails ? relevant.filter(t => t !== latestQuestion).slice(-2) : [])
       .map(t => "Huésped: " + t),
     ...recent.filter(m => m.direction === "outgoing").slice(-1).map(m => "Última respuesta: " + clean(m.content, 450)),
@@ -53,7 +60,7 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
 
 // One statement owns both effects. A retry always uses the original inbound
 // id, even when a later detail changes the validated end of the transcript.
-export async function enqueueHumanAssistanceEmail(message, incomingId, db, throughId=incomingId, grantId=null) {
+export async function enqueueHumanAssistanceEmail(message, incomingId, db, throughId=incomingId, grantId=null, reason="guest_request") {
   const result=await db.query(
     `WITH takeover AS (
        UPDATE public.meta_conversations c
@@ -74,41 +81,99 @@ export async function enqueueHumanAssistanceEmail(message, incomingId, db, throu
                AND n.id>$4 AND (n.direction='incoming' OR n.author='admin'))
        RETURNING src.id
      )
-     INSERT INTO public.human_assistance_emails (id)
-     SELECT id FROM takeover ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [incomingId,message.channel,message.externalUserId,throughId,grantId]);
+     INSERT INTO public.human_assistance_emails (id, reviewed_through_id, request_kind)
+     SELECT id, $4, $6 FROM takeover ON CONFLICT (id) DO NOTHING RETURNING id`,
+    [incomingId,message.channel,message.externalUserId,throughId,grantId,reason]);
   return result.rowCount===1;
 }
 
-export async function loadHumanAssistanceEmail(id, db) {
-  // Include the complementary details, but never treat a later cancellation
-  // or staff intervention as more context for an email about to leave.
-  const { rows } = await db.query(
-    `SELECT src.channel, src.external_user_id, c.customer_name, c.handoff_active,
-            m.direction, m.content, m.message_type, m.author,
-            m.id=src.id AS original, m.id>src.id AS subsequent,
-            m.created_at>q.created_at AS after_enqueue
-     FROM public.meta_messages src
-     JOIN public.human_assistance_emails q ON q.id=src.id
-     JOIN public.meta_conversations c USING (channel, external_user_id)
-     JOIN public.meta_messages m ON m.channel=src.channel AND m.external_user_id=src.external_user_id
-       AND m.created_at>=src.created_at-interval '24 hours'
-       AND (m.author IN ('client','admin') OR (m.author='assistant' AND m.id<src.id))
-     WHERE src.id=$1 AND src.author='client'
-     ORDER BY m.id DESC LIMIT 8`, [id]);
-  if (!rows.length) throw new Error("Solicitud sin historial");
-  const {channel,external_user_id,customer_name,handoff_active}=rows[0];
-  const messages=rows.reverse();
-  const original=messages.find(m=>m.original);
-  if(handoff_active===false || (messages.some(m=>m.subsequent) && !original))return null;
-  let context=original?.content || "";
-  for(const m of messages){
-    if(!m.subsequent)continue;
-    if(m.author!=="client" || m.message_type!=="text")return null;
-    const kind=followUpKind(m.content,context);
-    // Ambiguous preferences are accepted only in the already reviewed batch.
-    if(kind!=="detail" && (m.after_enqueue || !["time","channel"].includes(kind)))return null;
-    context+="\n"+m.content;
+export async function classifyUpdates(review,message,reason,fragments){
+  try {
+    const labels=await review({channel:message.channel,externalUserId:message.externalUserId,reason,fragments});
+    return Array.isArray(labels) && labels.length===fragments.length ? labels : null;
+  }catch{
+    return null;
   }
-  return buildHumanAssistanceEmail({channel,externalUserId:external_user_id,customerName:customer_name,messages});
+}
+
+// Scan every turn, even after a pause. A later explicit withdrawal takes
+// precedence. Only unreviewed preferences need a semantic decision.
+export async function assessFollowUps(message,rows,review,reason){
+  let text=message.text || "", status="ready";
+  const checks=[];
+  for(const row of rows){
+    if(row.author && row.author!=="client"){status="superseded";continue;}
+    if(row.message_type && row.message_type!=="text"){
+      if(status==="ready")status="review";
+      continue;
+    }
+    const kind=followUpKind(row.content,message.text?text:"");
+    if(kind==="withdraw")return {status:"cancelled"};
+    if(!["time","channel","detail"].includes(kind) && status==="ready")status="review";
+    const verified=row.after_enqueue===false;
+    checks.push({kind:verified?"detail":kind,content:row.content});
+    if(status==="ready")text+="\n"+row.content;
+  }
+  if(status!=="ready")return {status};
+  let reviewed=false;
+  for(let offset=0;offset<checks.length;offset+=7){
+    const batch=checks.slice(offset,offset+7);
+    if(batch.every(x=>x.kind==="detail"))continue;
+    if(!message.text)return {status:"review"};
+    reviewed=true;
+    const labels=await classifyUpdates(review,message,reason,
+      batch.map(x=>x.kind==="detail"?"[dato]":x.content));
+    if(!labels)return {status:"review"};
+    if(labels.includes("withdraw"))return {status:"cancelled"};
+    if(batch.some((x,i)=>labels[i]!== (x.kind==="detail"?"other":x.kind)))return {status:"review"};
+  }
+  return {status,text,reviewed};
+}
+
+// The request is always selected by its own id. Only the optional context
+// preceding it is limited. The final seven summary slots never gate consent.
+export async function prepareHumanAssistanceEmail(id,db,review){
+  const read=async()=> (await db.query(
+    `SELECT src.channel, src.external_user_id, c.customer_name, c.handoff_active,
+            c.resolved_at, q.request_kind, m.id, m.direction, m.content, m.message_type, m.author,
+            m.id=src.id AS original, m.id>src.id AS subsequent,
+            m.id>COALESCE(q.reviewed_through_id,src.id) AS after_enqueue
+       FROM public.meta_messages src
+       JOIN public.human_assistance_emails q ON q.id=src.id
+       JOIN public.meta_conversations c USING (channel, external_user_id)
+       JOIN LATERAL (
+         (SELECT id,direction,content,message_type,author FROM public.meta_messages
+           WHERE channel=src.channel AND external_user_id=src.external_user_id
+             AND id<src.id AND created_at>=src.created_at-interval '24 hours'
+             AND author IN ('client','admin','assistant') ORDER BY id DESC LIMIT 7)
+         UNION ALL
+         SELECT id,direction,content,message_type,author FROM public.meta_messages
+           WHERE channel=src.channel AND external_user_id=src.external_user_id
+             AND id>=src.id AND (direction='incoming' OR author='admin')
+       ) m ON TRUE
+      WHERE src.id=$1 AND src.author='client'
+      ORDER BY m.id DESC`,[id])).rows;
+  let rows=await read();
+  for(let pass=0;pass<2;pass++){
+    if(!rows.length)throw new Error("Solicitud sin historial");
+    const original=rows.find(m=>m.original);
+    if(!original)return {status:"review"};
+    if(original.handoff_active===false || original.resolved_at)return {status:"superseded"};
+    const messages=rows.slice().reverse();
+    const message={channel:original.channel,externalUserId:original.external_user_id,text:original.content};
+    const decision=await assessFollowUps(message,messages.filter(m=>m.subsequent),review,original.request_kind);
+    if(decision.status!=="ready")return decision;
+    if(decision.reviewed){
+      const latest=await read();
+      if(JSON.stringify(rows)!==JSON.stringify(latest)){rows=latest;continue;}
+    }
+    return {status:"ready",email:buildHumanAssistanceEmail({
+      ...message,customerName:original.customer_name,messages
+    })};
+  }
+  return {status:"review"};
+}
+
+export async function loadHumanAssistanceEmail(id,db,review){
+  return (await prepareHumanAssistanceEmail(id,db,review)).email ?? null;
 }

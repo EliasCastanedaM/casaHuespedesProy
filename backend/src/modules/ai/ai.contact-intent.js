@@ -44,9 +44,10 @@ export function contactIntent(message) {
 
 // Shared by the initial decision and the last check before queuing a notice.
 const withdrawal=[
+  /^(?:anula todo|cancelacion|cancela todo|desisto de la solicitud|deja el aviso sin efecto|no (?:hagan la llamada|por whatsapp|necesito mas ayuda)|nunca me contacten|ya hice la consulta por otro lado|lo resolvi|ya me atendio)\b/,
   /\b(?:me retracto|no sigas|no lo hagas|no le (?:envies|mandes)|ya (?:solucione|hable con alguien del hotel))\b/,
   /\b(?:me arrepenti|ya consegui ayuda|ya quedo resuelto|olvida lo anterior|al final no|dejemoslo ahi|no le digas nada|no hace falta avisar)\b/,
-  /\b(?:anul|cancel|revoc|retir|suspend)(?:a|ar|en|o|amos) (?:por favor )?(?:(?:mi|la|el|este|esa|ese|su) )?(?:solicitud|aviso|contacto|autorizacion|consentimiento|peticion|pedido|derivacion|correo)\b/,
+  /\b(?:anul|cancel|revoc|retir|suspend|olvid)(?:a|ar|en|o|amos) (?:por favor )?(?:(?:mi|la|el|este|esa|ese|su) )?(?:solicitud|aviso|contacto|autorizacion|consentimiento|peticion|pedido|derivacion|correo)\b/,
   /\bno (?:le |les |me |nos )?(?:avis|notifiqu|envi|mand|inform|escrib)(?:e|es|en|ar)\b/,
   /\bya (?:(?:lo |se )?(?:resolvi|resolvimos|resolvio|solucione|soluciono)|(?:hable|hablamos) con (?:la )?recepcion)\b/,
   /\bno (?:hace falta|es necesario)(?=$| gracias| que (?:me|nos|llamen|avisen|contacten)| el (?:aviso|contacto))/,
@@ -73,6 +74,7 @@ function classifyClause(message) {
 
 export function contactPaused(content) {
   const t=normalize(content);
+  if (/^(?:en un rato confirmo|dejame verlo primero|todavia no se|no estoy segur[oa] aun)\b/.test(t))return true;
   // A tentative time is not an agreed time, even if classified as a date.
   if (/\b(?:tal vez|quizas?|a lo mejor|puede que|de repente|no estoy decidid[oa]|espera a que|aguanta un|dame unos|lo consultare|tengo que pensarlo|antes de decidir|aun no se|pendiente de confirmar)\b/.test(t))return true;
   return /(?:^| )(?:espera(?: un (?:poquito|momento))?|(?:me das |dame |dame solo )?un (?:minuto|momento|segundo)|no se|no estoy segur[oa]|tal vez|quizas|mejor despues|todavia no|voy a pensarlo|lo voy a pensar|dejame pensarlo|lo pensare|tengo una duda antes)(?: por favor)?$/.test(t);
@@ -105,6 +107,8 @@ function knownDetail(content, initial) {
   if (/^(?:(?:en|por) la (?:tarde|manana|noche)|(?:despues de|a partir de|a) las? (?:[01]?\d|2[0-3])(?: [0-5]\d)?(?: am| pm| de la tarde| de la manana| de la noche)?)$/.test(time)) return true;
   if (/^(?:(?:(?:es )?para|llegamos|llegaremos|vamos|iremos) )?(?:hoy|manana|pasado manana|(?:el )?(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2} de [a-z]+))$/.test(t)) return true;
   if (/^(?:llegamos|vamos|llegaremos) el proximo (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)$/.test(t))return true;
+  if (/^(?:voy|viajo|llego) con mi (?:espos[oa]|pareja|novi[oa])$/.test(t) &&
+      !/\b(?:personas?|huespedes?|adult[oa]s?|somos|seremos|parejas?|familias?|reservar para \d)\b/.test(normalize(initial)))return true;
   if (/^(?:los |las |mis )?(?:nin[oa]s|menores|hij[oa]s) tienen \d{1,2}(?: y \d{1,2})* anos$/.test(t)) return true;
   // A new quantity cannot silently replace an existing one. Let the newer
   // message handle revisions to a dimension already present.
