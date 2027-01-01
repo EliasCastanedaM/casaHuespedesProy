@@ -89,7 +89,7 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
 
 // One statement owns both effects. A retry always uses the original inbound
 // id, even when a later detail changes the validated end of the transcript.
-export async function enqueueHumanAssistanceEmail(message, incomingId, db, throughId=incomingId, grantId=null, reason="guest_request") {
+export async function enqueueHumanAssistanceEmail(message, incomingId, db, throughId=incomingId, grantId=null, reason="guest_request", reviewOnly=false) {
   const result=await db.query(
     `WITH takeover AS (
        UPDATE public.meta_conversations c
@@ -110,9 +110,9 @@ export async function enqueueHumanAssistanceEmail(message, incomingId, db, throu
                AND n.id>$4 AND (n.direction='incoming' OR n.author='admin'))
        RETURNING src.id
      )
-     INSERT INTO public.human_assistance_emails (id, reviewed_through_id, request_kind)
-     SELECT id, $4, $6 FROM takeover ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [incomingId,message.channel,message.externalUserId,throughId,grantId,reason]);
+     INSERT INTO public.human_assistance_emails (id, reviewed_through_id, request_kind, notify_status)
+     SELECT id, $4, $6, CASE WHEN $7::boolean THEN 'review' ELSE 'pending' END FROM takeover ON CONFLICT (id) DO NOTHING RETURNING id`,
+    [incomingId,message.channel,message.externalUserId,throughId,grantId,reason,reviewOnly]);
   return result.rowCount===1;
 }
 
@@ -130,6 +130,7 @@ export async function classifyUpdates(review,message,reason,fragments){
 export async function assessFollowUps(message,rows,review,reason){
   let text=message.text || "", status="ready";
   const checks=[];
+  let unresolvedDetail=false;
   const turns=contactTurns(rows);
   for(const row of turns){
     if(row.author && row.author!=="client"){status="superseded";continue;}
@@ -139,16 +140,23 @@ export async function assessFollowUps(message,rows,review,reason){
     }
     const kind=followUpKind(row.content,message.text?text:"");
     if(kind==="withdraw")return {status:"cancelled"};
+    if((kind==="block" || kind==="unknown") &&
+       /^(?:soy|me llamo|mi nombre es|a las?|a partir de las?|despu[eé]s de las?)\s/i.test(String(row.content).trim())){
+      unresolvedDetail=true;
+    }
     if(!["time","channel","detail"].includes(kind) && status==="ready")status="review";
     const verified=row.after_enqueue===false;
     checks.push({kind:verified?"detail":kind,content:row.content});
     if(status==="ready")text+="\n"+row.content;
   }
-  if(status!=="ready")return {status};
+  if(status!=="ready")return {status,reviewOnly:status==="review" && unresolvedDetail};
   // A special stay still needs staff review if only the names disagree.
   // Never bypass a conflict in the contact medium, number or schedule.
   const plan=contactPlan([message.text,...turns.map(row=>row.content)]);
-  if([...plan.conflicts].some(key=>key!=="name" || reason!=="special_stay"))return {status:"review"};
+  if([...plan.conflicts].some(key=>key!=="name" || reason!=="special_stay")){
+    return {status:"review",reviewOnly:reason==="special_stay" ||
+      ["name","hour","phone"].some(key=>plan.conflicts.has(key))};
+  }
   let reviewed=false;
   for(let offset=0;offset<checks.length;offset+=7){
     const batch=checks.slice(offset,offset+7);

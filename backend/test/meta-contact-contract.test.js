@@ -116,3 +116,87 @@ test("se pide aclaración sin abrir contacto ante una restricción ambigua",asyn
     assert.match(replies[0],/no solicitaré una llamada/);
   }
 });
+
+import { inspectPendingContact } from "../src/modules/meta/meta.service.js";
+import { enqueueHumanAssistanceEmail } from "../src/modules/meta/meta.human-assistance-email.js";
+
+const names=["Soy Ana María Pérez","Mi nombre es Pedro Luis García Ruiz",
+  "me llamo ana pérez lópez","SOY MARÍA DEL CARMEN DE LA CRUZ","Soy Jean-Pierre Díaz Flores"];
+const schedules=["A las 6 de la tarde","A las 6 pm","A las 18","A las 7 de la tarde",
+  "A las 19","A las 6:30 de la tarde","A las 18:30"];
+
+for(const channel of channels){
+  test(channel+" · nombres completos y relojes equivalentes se conservan en el correo",async()=>{
+    for(const clause of ["lo dejo aquí","otra vez será","resuelto","ahorita","prefiero pensarlo"]){
+      await check(channel,["Soy Ana "+clause],"review");
+    }
+    for(const name of names)for(const time of schedules){
+      for(const parts of [[name,time],[time,name]]){
+        const html=await check(channel,parts,"ready");
+        assert.ok(html.includes(name) && html.includes(time));
+        await check(channel,[...parts,"No me contacten"],"cancelled");
+      }
+    }
+    for(const parts of [["A las 6","A las 18","A las 6 de la tarde"],
+      ["A las 6:30 de la tarde","A las 18:30"],["Por la tarde","A las 19"]]){
+      await check(channel,parts,"ready");
+      await check(channel,[...parts].reverse(),"ready");
+    }
+    for(const parts of [["A las 6:30 de la tarde","A las 18:45"],
+      ["A las 10","Por la tarde"],["A las 6 de la tarde","Por la mañana"],
+      ["Soy Ana María Pérez no me contacten"],["Soy Ana María Pérez esperen por favor"]]){
+      const status=parts[0].endsWith("no me contacten")?"cancelled":"review";
+      await check(channel,parts,status);
+    }
+  });
+}
+
+test("una solicitud conserva su identidad, el motivo y la decisión hasta el panel",async t=>{
+  const old=process.env.CHP_CONSULTATION_ONLY;
+  process.env.CHP_CONSULTATION_ONLY="true";
+  t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
+  const requests=[[ask,"guest_request"],["Quiero reservar para 9 personas","special_stay"],
+    ["Quiero reservar para 2 personas por 6 noches","special_stay"]];
+  for(const channel of channels)for(const [text,reason] of requests){
+    async function exercise(parts,expected,duplicate=false){
+      const rows=parts.map((content,i)=>({content,id:i+2,author:"client",message_type:"text"}));
+      const written=[],sent=[];
+      const db={query:async(sql,args)=>{
+        if(sql.includes("ORDER BY id ASC"))return {rows};
+        assert.match(sql,/UPDATE public.meta_conversations/);
+        assert.match(sql,/THEN 'review' ELSE 'pending'/);
+        assert.match(sql,/ON CONFLICT/);
+        written.push(args);
+        return {rowCount:duplicate?0:1};
+      }};
+      const result=await processMetaMessage({channel,text,messageType:"text",externalUserId:"synthetic",messageId:"1"},{
+        db,claim:async()=>({id:1}),getHandoff:async()=>false,loadHistory:async()=>[],
+        reviewContact:async()=>reason==="guest_request"?"request":"information",
+        loadPolicies:async()=>({grupos_8:{review_status:"verified",config:{max_regular_guests:8,max_regular_nights:5}}}),
+        inspectPendingContact,notifyHumanAssistance:enqueueHumanAssistanceEmail,
+        setHandoff:async()=>{},complete:async()=>{},release:async()=>{},sleep:async()=>{},
+        sendReply:async(_,reply)=>{sent.push(reply);return {messages:[{id:"mock"}]}},
+        recordOutgoing:async(_,out)=>({...out,status:"sent"})
+      });
+      assert.equal(result.status,expected,[channel,text,...parts].join(" / "));
+      assert.equal(sent.length,Number(expected==="handoff_requested"));
+      if(expected==="handoff_requested" || expected==="contact_review" || duplicate){
+        assert.equal(written.length,1);
+        assert.equal(written[0][0],1);
+        assert.equal(written[0][3],parts.length+1);
+        assert.equal(written[0][5],reason);
+        assert.equal(written[0][6],expected==="contact_review" || duplicate);
+      }else assert.equal(written.length,0);
+      if(reason==="special_stay" && sent.length){
+        assert.match(sent[0],/propuesta personalizada/);
+        assert.doesNotMatch(sent[0],/S\/|disponibilidad|confirmada/);
+      }
+    }
+    for(const name of names)for(const time of schedules)await exercise([name,time],"handoff_requested");
+    await exercise(["Soy Ana ?"],"contact_review");
+    await exercise(["A las 6 de la tarde","A las 8 pm"],"contact_review");
+    await exercise(["Soy Ana ?"],"contact_superseded",true);
+    await exercise(["Un momento"],"contact_clarification");
+    await exercise(["Soy Ana ?","No me contacten"],"contact_withdrawn");
+  }
+});

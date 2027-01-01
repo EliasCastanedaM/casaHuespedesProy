@@ -95,20 +95,29 @@ function detailText(content){
       (_,n)=>(n==="una"||n==="un"?1:quantities.indexOf(n))+" ");
 }
 
+// Syntax is only evidence of a detail on an already authorized request.
+// Never use a name to create consent, and don't swallow a second clause.
+function guestName(content){
+  const match=String(content??"").normalize("NFC").trim()
+    .replace(/[, ]+gracias[.! ]*$/iu,"").replace(/[.!]+$/u,"")
+    .match(/^(?:me llamo|mi nombre es|soy)\s+(.+)$/iu);
+  if(!match)return null;
+  const name=normalize(match[1]);
+  if(!/^\p{L}+(?:[-'’]\p{L}+)*(?: +\p{L}+(?:[-'’]\p{L}+)*){0,7}$/u.test(match[1]))return null;
+  const words=name.split(" ");
+  // Pronouns, determiners and temporal/decision clauses indicate that
+  // the speaker has moved beyond their name. Keep the whole turn for review.
+  if(/\b(?:lo|le|les|nos|esto|eso|aqui|ahi|entonces|otra|otro|luego|ahorita|hasta|asi|en|y|o|es|sera|era|fue|solo|sigue|quedo|resuelt\w*|resolv\w*|solucion\w*|dej\w*|listo|gracias|fin|vuelv\w*|prefer\w*|prefier\w*|pod\w*|retom\w*|aplaz\w*|decid\w*|piens\w*|pens\w*|arrepent\w*)\b/.test(name))return null;
+  if(words.filter(w=>!["de","del","la","las","los"].includes(w)).length>6)return null;
+  if(/\b(?:no|sin|pero|tengo|estoy|sigo|quiero|necesito|favor|porfa|aun|todavia|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada|luego|despues|tiempo|manana|tarde|noche|ahora|aguant\w*|paren|esper\w*|dudo|tampoco|quizas|un|una|antes|puedo|puedes|pendiente|llam\w*|escrib\w*|contact\w*|texto|desconocid\w*|momento|confirm\w*|dame|denme|tod[oa]|algo|esto|eso|me|mi|por|para|que|si|con|voy|vamos|somos|adultos?|personas?|reserv\w*|hoy|numero|telefono|whatsapp|avisen|avisar|manden|envi\w*)\b/.test(name))return null;
+  return name;
+}
+
 function knownDetail(content, initial) {
   const raw=normalize(content);
   if (/^(?:(?:muchas |mil )?gracias|ok|perfecto|de acuerdo|si por favor|por favor que me (?:llamen|escriban|contacten))$/.test(raw))return true;
   const t=detailText(content);
-  if (/^(?:me llamo|mi nombre es|soy) /.test(t)) {
-    // Do not consume a second clause as part of a name.
-    const name=content.trim().replace(/[, ]+gracias[.! ]*$/i,"").replace(/[.!]+$/,"");
-    const value=name.replace(/^(?:me llamo|mi nombre es|soy) /iu,"");
-    // Case is not evidence of consent. Limit free text to short names
-    // including particles, and leave uncertain trailing clauses for review.
-    return value!==name && /^\p{L}+(?: (?:de |del |de la )?\p{L}+)?$/iu.test(value) &&
-      !/\b(?:luego|despues|tiempo|manana|tarde|noche|ahora|aguanta\w*|paren|esper\w*|dudo|tampoco|quizas|un|una|todavia|antes|puedo|puedes|pendiente|llam\w*|escrib\w*|contact\w*)\b/.test(normalize(value)) &&
-      !/\b(?:no|sin|pero|tengo|estoy|sigo|quiero|necesito|favor|porfa|aun|todavia|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
-  }
+  if (/^(?:me llamo|mi nombre es|soy) /.test(t))return !!guestName(content);
   if (/^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t)) return true;
   if (/^(?:me (?:va|viene) mejor |prefiero )?por (?:whatsapp|este medio|este chat|telefono|mensaje)$/.test(t))return true;
   const time=t.replace(/^(?:me (?:pueden|puedes) (?:llamar|escribir|contactar)|llamame|llamenme|escribeme|escribanme|contactame|contactenme) /,"");
@@ -184,15 +193,17 @@ function clock(t){
   if(h>23 || minutes>59 || (suffix && (h<1 || h>12)))return {invalid:true};
   if(suffix)h=h%12+(/pm|tarde|noche/.test(suffix)?12:0);
   const precise=!!suffix || h>12 || h===0;
-  const band=precise?(h<12?"manana":h<18?"tarde":"noche"):null;
-  return {hour:(precise?"24h":"12h")+":"+h+":"+minutes,band};
+  // Intersect possible clock times. "6" can be 06:00 or 18:00 until
+  // another turn supplies a period. Preserve minutes across representations.
+  const hours=precise?[h]:[h%12,h%12+12];
+  return {times:hours.map(hour=>hour*60+minutes)};
 }
 
 // Parse each turn once per decision. Arrival and callback dates are
 // different dimensions, even when both refer to the same weekday.
 export function contactPlan(parts){
   const fields={},conflicts=new Set(),schedule=[];
-  let preference=null;
+  let preference=null, possible=null;
   function add(key,value){
     if(!value)return;
     if(fields[key] && fields[key]!==value)conflicts.add(key);
@@ -206,7 +217,7 @@ export function contactPlan(parts){
     if(ambiguousRestriction(part))conflicts.add("medium");
     const phone=t.match(/^(?:mi (?:numero|telefono|celular) es )?(\+?[\d -]{7,22})$/)?.[1].replace(/\D/g,"");
     if(phone){add("phone",phone);continue;}
-    const name=t.match(/^(?:me llamo|mi nombre es|soy) ([a-z ]+)$/)?.[1];
+    const name=guestName(part);
     if(name){add("name",name);continue;}
     const voice=change?change==="voice":/\b(?:telefono|llamada|llamen|llamame|llamenme|llamar|llamarme)\b/.test(t);
     const written=change?change==="text":/\b(?:escrib\w*|mensaje|chat|por aqui|este medio|correo)\b/.test(t);
@@ -220,16 +231,23 @@ export function contactPlan(parts){
     const date=t.replace(periodPattern,"").match(datePattern)?.[1];
     const stay=(stayCue.test(t.replace(periodPattern,"")) || /^(?:es )?para (?:el |hoy|manana|pasado manana)/.test(t)) && !callCue.test(t);
     const period=t.match(periodPattern)?.[1];
-    const {hour,band,invalid}=clock(t);
+    const {times,invalid}=clock(t);
     if(invalid)conflicts.add("hour");
     if(!stay && (t.match(/\b(?:manana|tarde|noche)\b/g)||[]).length>1 &&
         /\b(?:por|en|de) la (?:manana|tarde|noche)\b.*\b(?:manana|tarde|noche)\b/.test(t))conflicts.add("period");
     if(stay){add("arrival",date);continue;}
     add("day",date);
-    add("hour",hour);
+    if(times)possible=possible===null?times:possible.filter(time=>times.includes(time));
     add("period",period);
-    add("period",band);
-    if(hour || period || date)schedule.push(part);
+    if(times || period || date)schedule.push(part);
+  }
+  if(possible){
+    // Evening terminology overlaps. Keep explicit times and only flag
+    // incompatible instructions, independent of their arrival order.
+    const range={manana:[0,12],tarde:[12,20],noche:[18,24]}[fields.period];
+    if(range)possible=possible.filter(time=>time>=range[0]*60 && time<range[1]*60);
+    if(!possible.length)conflicts.add("hour");
+    else if(possible.length===1)fields.minuteOfDay=possible[0];
   }
   return {fields,conflicts,schedule:[...new Set(schedule)],preference};
 }
