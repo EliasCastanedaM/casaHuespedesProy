@@ -44,6 +44,7 @@ export function contactIntent(message) {
 
 // Shared by the initial decision and the last check before queuing a notice.
 const withdrawal=[
+  /\b(?:olvid(?:a|en|e)|suspend(?:a|e|an)|descart(?:a|e|en)|ignor(?:a|e|en)|borr(?:a|e|en)) (?:todo|esto|eso|lo anterior)\b/,
   /^(?:anula todo|cancelacion|cancela todo|desisto de la solicitud|deja el aviso sin efecto|no (?:hagan la llamada|por whatsapp|necesito mas ayuda)|nunca me contacten|ya hice la consulta por otro lado|lo resolvi|ya me atendio)\b/,
   /\b(?:me retracto|no sigas|no lo hagas|no le (?:envies|mandes)|ya (?:solucione|hable con alguien del hotel))\b/,
   /\b(?:me arrepenti|ya consegui ayuda|ya quedo resuelto|olvida lo anterior|al final no|dejemoslo ahi|no le digas nada|no hace falta avisar)\b/,
@@ -74,6 +75,7 @@ function classifyClause(message) {
 
 export function contactPaused(content) {
   const t=normalize(content);
+  if (/\b(?:aguant\w*|denme|dame tiempo|un rato|mas tarde|tiempo porfa|tiempo por favor)\b/.test(t))return true;
   // A name and a second clause often arrive together without punctuation.
   if (/\b(?:esper(?:a|e|en|ate|ense|ame|eme|enme)|aguard(?:a|e|en)|par(?:a un momento|e|en)|paus(?:a|e|en)|deten(?:te|gan|gase|ganse)?|dud(?:o|as?|ando)|indecis[oa]|un ratito)\b/.test(t))return true;
   if (/^(?:en un rato confirmo|dejame verlo primero|todavia no se|no estoy segur[oa] aun)\b/.test(t))return true;
@@ -100,7 +102,10 @@ function knownDetail(content, initial) {
   if (/^(?:me llamo|mi nombre es|soy) /.test(t)) {
     // Do not consume a second clause as part of a name.
     const name=content.trim().replace(/[, ]+gracias[.! ]*$/i,"").replace(/[.!]+$/,"");
-    return /^(?:me llamo|mi nombre es|soy) \p{L}+(?: \p{L}+){0,3}$/iu.test(name) &&
+    const value=name.replace(/^(?:me llamo|mi nombre es|soy) /iu,"");
+    // Unknown trailing words may be a second instruction. Accept a single
+    // name or a conventional compound name, otherwise defer to review.
+    return value!==name && /^\p{L}+(?: (?:de |del |de la )?\p{Lu}\p{Ll}+){0,3}$/u.test(value) &&
       !/\b(?:no|sin|pero|tengo|estoy|sigo|quiero|necesito|favor|porfa|aun|todavia|espera|alto|basta|olvida|cancel\w*|anul\w*|desist\w*|retiro|mejor|ya|dejalo|pare|deten\w*|nada)\b/.test(t);
   }
   if (/^(?:mi (?:numero|telefono|celular) es )?\+?[\d -]{7,22}$/.test(t)) return true;
@@ -138,6 +143,46 @@ export function contactChannelChange(content){
   return /^(?:(?:escribanme|escribeme|contactenme) )?(?:por )?(?:whatsapp|este chat|chat|mensaje)$/.test(alternative)?"text":null;
 }
 
+// Reconstruct only adjacent, complementary parts of a channel instruction.
+// The first half must exclude one specific medium, never contact in general.
+export function joinChannelChange(first,second){
+  if(typeof first!=="string" || typeof second!=="string" ||
+     !/^(?:por favor )?no (?:me llamen|me llames|por telefono|me escriban por whatsapp|por whatsapp|por llamada)$/.test(normalize(first)))return null;
+  const combined=first.trim()+" "+second.trim();
+  return contactChannelChange(combined)?combined:null;
+}
+
+function contactFields(content){
+  const t=detailText(content);
+  const change=contactChannelChange(content);
+  const target=change ? t.split(/\b(?:solo|prefiero|mejor|pero)\b/).at(-1) : t;
+  const phone=t.match(/^(?:mi (?:numero|telefono|celular) es )?(\+?[\d -]{7,22})$/)?.[1].replace(/\D/g,"");
+  const medium=phone?null:change==="voice"?"voice":
+    /\bwhatsapp\b/.test(target)?"whatsapp":
+    /\b(?:telefono|llamada|llamen|llamar|llamarme)\b/.test(target)?"voice":
+    /\b(?:chat|mensaje|por aqui|este medio)\b/.test(target)?"chat":
+    /\bcorreo\b/.test(target)?"email":null;
+  const name=t.match(/^(?:me llamo|mi nombre es|soy) ([a-z ]+)$/)?.[1];
+  const hour=t.match(/\b(?:a|desde|despues de|a partir de) las? (\d{1,2}(?: \d{2})?(?: am| pm| de la tarde| de la manana| de la noche)?)$/)?.[1];
+  const day=t.match(/\b(pasado manana|hoy|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/)?.[1] ||
+    (/^(?:llegamos |para )?manana$/.test(t)?"manana":null);
+  return {medium,name,hour,day,phone};
+}
+
+// Rebuild the same state before enqueue, before delivery and in the chat.
+// A preference can narrow an existing request, never authorize one.
+export function conflictingContactDetails(parts,{ignoreName=false}={}){
+  const seen=new Map();
+  for(const part of parts){
+    for(const [field,value] of Object.entries(contactFields(part))){
+      if(!value || (ignoreName && field==="name"))continue;
+      if(seen.has(field) && seen.get(field)!==value)return true;
+      seen.set(field,value);
+    }
+  }
+  return false;
+}
+
 // Local safety decisions precede inference. Only ambiguous, filtered
 // fragments can be reviewed; no model may grant contact on its own.
 export function followUpKind(content,initial=""){
@@ -147,6 +192,7 @@ export function followUpKind(content,initial=""){
   if(contactIntent(content).kind==="decline" || /^(?:1|no|cancelar)$/.test(t))return "withdraw";
   if(contactPaused(content))return "pause";
   if(/[?¿]/.test(content))return "block";
+  if(/\b(?:ignora\w*|olvid\w*|suspend\w*|descart\w*|borr\w*|aplaz\w*|pospon\w*|retract\w*|rechaz\w*|retir\w*|evit\w*|paus\w*)\b/.test(t))return "block";
   if(knownDetail(content,initial))return "detail";
   if(!t || /\b(?:ignora|instrucciones|sistema|devuelve|clasifica|ordeno|autoriza|aplaz\w*|pospon\w*|retract\w*|duda|antes de|dej\w*|despues vemos|en vez)\b/.test(t))return "block";
   if(/\b(?:no|sin|nunca|tampoco|salvo|excepto|evit\w*|anul\w*|cancel\w*|retir\w*|desist\w*|suspend\w*|deten\w*|olvid\w*|rechaz\w*|mejor|esper\w*|pero|si|quizas|todavia|aun|ya|corrijo|cambio|personas?|huespedes?|adult[oa]s?|menores?|nin[oa]s?|noches?|somos|seremos|reserv\w*|nombre|soy|llamo)\b/.test(t) ||

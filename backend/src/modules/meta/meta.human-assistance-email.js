@@ -1,5 +1,5 @@
 import { isHumanAssistanceRequest, isHumanContactConfirmation } from "../ai/ai.human-assistance.js";
-import { contactIntent, followUpKind, contactChannelChange } from "../ai/ai.contact-intent.js";
+import { contactIntent, followUpKind, contactChannelChange, joinChannelChange, conflictingContactDetails } from "../ai/ai.contact-intent.js";
 import { extractFacts } from "../availabilityInterest/interest.logic.js";
 const escapeHtml = (value) => String(value ?? "Sin datos")
   .replace(/[&<>"']/g, (char) => ({
@@ -10,6 +10,20 @@ const clean = (value, limit = 1200) => String(value ?? "").replace(/\s+/g, " ").
 
 function isCourtesy(content){
   return /^(?:(?:muchas |mil )?gracias|ok|perfecto|de acuerdo)[.! ]*$/i.test(String(content).trim());
+}
+
+function contactTurns(rows){
+  const turns=[];
+  const clientText=m=>m && (!m.author || m.author==="client") && (!m.message_type || m.message_type==="text");
+  for(let i=0;i<rows.length;i++){
+    const current=rows[i],next=rows[i+1];
+    const combined=clientText(current) && clientText(next) && joinChannelChange(current.content,next.content);
+    if(combined){
+      turns.push({...next,content:combined});
+      i++;
+    }else turns.push(current);
+  }
+  return turns;
 }
 
 export function buildHumanAssistanceEmail({ channel, externalUserId, customerName, messages = [] }) {
@@ -26,7 +40,9 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
     acknowledgments.add(key);
     return true;
   }) : messages.slice(-8);
-  const preference=recent.findLast(m=>m.subsequent && contactChannelChange(m.content));
+  const preference=contactTurns(messages.filter(m=>m.subsequent)).findLast(m=>contactChannelChange(m.content));
+  const verifyName=original?.request_kind==="special_stay" &&
+    conflictingContactDetails([original.content,...contactTurns(messages.filter(m=>m.subsequent)).map(m=>m.content)]);
   const guest = recent.filter(m => m.direction === "incoming").map(m => clean(m.content, 350));
   const facts = extractFacts(guest);
   const details = [facts.room_name, facts.dates_text, facts.guests_text, facts.preferences_text].filter(Boolean);
@@ -51,12 +67,13 @@ export function buildHumanAssistanceEmail({ channel, externalUserId, customerNam
   const phone = String(externalUserId ?? "").trim().replace(/^\+/, "");
   const validWhatsApp = channel === "whatsapp" && /^[1-9]\d{8,14}$/.test(phone);
   const draftText = "Hola, le saluda Pepe, de Casa Huéspedes Pimentel. ¿Con quién tengo el gusto? Cuénteme, ¿en qué puedo ayudarle?";
-  const draftUrl = validWhatsApp && !preference ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
+  const draftUrl = validWhatsApp && !preference && !verifyName ? "https://wa.me/" + phone + "?text=" + encodeURIComponent(draftText) : null;
   const transcript = summary.split("\n").map(escapeHtml).join("<br>");
   const html = "<div style='font-family:Arial,sans-serif;color:#263238;max-width:680px;margin:auto'>" +
     "<h1 style='color:#003647'>Solicitud de atención humana</h1>" +
     "<p>Revisar la solicitud del huésped desde el panel. Si requiere una propuesta personalizada, completar los datos pendientes por el chat.</p>" +
-    "<p><b>Cliente:</b> " + escapeHtml(customerName || "Sin nombre confirmado") +
+    (verifyName ? "<p><b>Confirmar el nombre en el chat antes de contactar. Se indicaron nombres distintos.</b></p>" : "") +
+    "<p><b>Cliente:</b> " + escapeHtml(verifyName ? "Por confirmar" : customerName || "Sin nombre confirmado") +
     "<br><b>Canal:</b> " + escapeHtml(channel) +
     "<br><b>Contacto:</b> " + escapeHtml(externalUserId) +
     "<br><b>Última duda:</b> " + escapeHtml(latestQuestion) + "</p>" +
@@ -111,7 +128,8 @@ export async function classifyUpdates(review,message,reason,fragments){
 export async function assessFollowUps(message,rows,review,reason){
   let text=message.text || "", status="ready";
   const checks=[];
-  for(const row of rows){
+  const turns=contactTurns(rows);
+  for(const row of turns){
     if(row.author && row.author!=="client"){status="superseded";continue;}
     if(row.message_type && row.message_type!=="text"){
       if(status==="ready")status="review";
@@ -125,6 +143,10 @@ export async function assessFollowUps(message,rows,review,reason){
     if(status==="ready")text+="\n"+row.content;
   }
   if(status!=="ready")return {status};
+  // A special stay still needs staff review if only the names disagree.
+  // Never bypass a conflict in the contact medium, number or schedule.
+  if(conflictingContactDetails([message.text,...turns.map(row=>row.content)],
+      {ignoreName:reason==="special_stay"}))return {status:"review"};
   let reviewed=false;
   for(let offset=0;offset<checks.length;offset+=7){
     const batch=checks.slice(offset,offset+7);

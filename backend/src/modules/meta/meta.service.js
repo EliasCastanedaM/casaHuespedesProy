@@ -1,4 +1,4 @@
-import {contactIntent,contactPaused,preservesContact,followUpKind} from "../ai/ai.contact-intent.js";
+import {contactIntent,contactPaused,preservesContact,followUpKind,conflictingContactDetails} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -1911,7 +1911,8 @@ export async function processMetaMessage(message, overrides = {}) {
           // If the approved turn succeeded, the manual gate already owns
           // the chat. Otherwise recover an unresolved preference with the
           // menu, never by inferring authorization from the previous turn.
-          if(["pause","time","channel"].includes(kind))choice="clarify";
+          if(["pause","time","channel"].includes(kind) ||
+             (kind==="detail" && conflictingContactDetails([...turns.slice(start).map(t=>t.content),message.text])))choice="clarify";
           if(kind==="unknown"){
             const labels=await classifyUpdates(dependencies.reviewFollowUps,message,"guest_request",[message.text]);
             if(labels?.[0]==="withdraw")choice="ai";

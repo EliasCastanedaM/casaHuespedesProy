@@ -298,7 +298,7 @@ for (const row of rows){
  if(r.reason)reason=r.reason
 }
 let missing=[]
-if(alerts.length){const email=await loadHumanAssistanceEmail(alerts[0],{query:async(_,args)=>({rows:rows.map(r=>({...r,original:r.id===args[0],subsequent:r.id>args[0],after_enqueue:false,handoff_active:true})).reverse()})});missing=list.filter(txt=>!email.html.includes(txt))}
+if(alerts.length){const email=await loadHumanAssistanceEmail(alerts[0],{query:async(_,args)=>({rows:rows.map(r=>({...r,request_kind:reason,original:r.id===args[0],subsequent:r.id>args[0],after_enqueue:false,handoff_active:true})).reverse()})});missing=list.filter(txt=>!email.html.includes(txt))}
 return {alerts,route:manual?(reason==='special_stay'?'special':'guest'):sent.at(-1)===reservationChoiceOffer()?'pause':'none',missing}
 }
 
@@ -613,3 +613,82 @@ for(const channel of ["whatsapp","instagram","facebook"]){
     assert.equal((await prepare(Array(61).fill("Por WhatsApp"))).status,"review");
   });
 }
+
+for(const channel of ["whatsapp","instagram","facebook"]){
+  const check=async(texts,expected,reason="guest_request")=>{
+    const rows=makeHistory(channel,texts).reverse().slice(1);
+    const forced=async({fragments})=>fragments.map(()=>"channel");
+    const pending=await pendingContact({channel,text:ask,externalUserId:"test"},1,
+      {query:async()=>({rows})},forced,reason);
+    assert.equal(!!pending,expected==="ready",texts.join(" / "));
+    if(pending)assert.equal(pending.sourceId,texts.length+1);
+    let html;
+    for(const after of [true,false]){
+      const history=makeHistory(channel,texts,after).map(m=>({...m,request_kind:reason}));
+      const result=await prepareHumanAssistanceEmail(1,{query:async()=>({rows:history})},forced);
+      assert.equal(result.status,expected,texts.join(" / "));
+      if(expected!=="ready")assert.equal(result.email,undefined);
+      else {
+        html=result.email.html;
+        for(const txt of texts)assert.ok(html.includes(txt),txt);
+      }
+    }
+    return html;
+  };
+
+  test(channel+" · el nombre nunca absorbe pausas o retiradas",async()=>{
+    for(const name of ["Soy Ana","Me llamo José","Mi nombre es Luisa"]){
+      for(const phrase of ["denme tiempo","aguanten","más tarde","un rato","aguanta por favor","denme chance"]){
+        await check([name+" "+phrase],"review");
+      }
+      for(const phrase of ["olviden todo","suspendan todo","descarten todo","ignoren esto","borren todo"]){
+        for(const separator of [" ",", ","\n"])await check([name+separator+phrase],"cancelled");
+      }
+    }
+    await check(["Soy Ana María"],"ready");
+    await check(["Soy Ana texto desconocido"],"review");
+  });
+
+  test(channel+" · une medios complementarios sin reactivar retiradas",async()=>{
+    for(const parts of [["No me llamen","Solo escríbanme por WhatsApp"],["No por teléfono","Solo por chat"],["No me escriban por WhatsApp","Prefiero llamada"]]){
+      const html=await check(parts,"ready");
+      assert.ok(html.includes("Cambio de canal solicitado:</b> "+parts.join(" ")));
+      await check([...parts,"No me contacten"],"cancelled");
+      await check(["No me contacten",...parts],"cancelled");
+    }
+    await check(["No me contacten","Por WhatsApp"],"cancelled");
+    await check(["No me llamen","Gracias","Solo escríbanme por WhatsApp"],"cancelled");
+    await check(["No me llamen","Por teléfono"],"cancelled");
+    await check(["No me llamen","¿Solo por WhatsApp?"],"cancelled");
+    await check(["No me llamen","Solo escríbanme por WhatsApp","Por teléfono"],"review");
+  });
+
+  test(channel+" · no envía a recepción instrucciones incompatibles",async()=>{
+    for(const parts of [["Por WhatsApp","Por teléfono"],["A las 5","A las 8"],["El martes","El jueves"],
+      ["Soy Ana","Soy Luis"],["No me escriban por WhatsApp, prefiero llamada","Por WhatsApp"],
+      ["No me llamen, solo escríbanme por WhatsApp","Por teléfono"]]){
+      await check(parts,"review");
+      await check([...parts,"No me contacten"],"cancelled");
+    }
+    await check(["Por WhatsApp","A las 5","Por WhatsApp"],"ready");
+    await check(["Por WhatsApp","Por teléfono"],"review","special_stay");
+    const html=await check(["Soy Ana","Soy Luis"],"ready","special_stay");
+    assert.match(html,/Confirmar el nombre en el chat/);
+  });
+}
+
+test("el flujo completo mantiene una sola derivación y pide aclarar canales incompatibles",async t=>{
+  const old=process.env.CHP_CONSULTATION_ONLY;
+  process.env.CHP_CONSULTATION_ONLY="true";
+  t.after(()=>{if(old==null)delete process.env.CHP_CONSULTATION_ONLY;else process.env.CHP_CONSULTATION_ONLY=old;});
+  for(const channel of ["whatsapp","instagram","facebook"]){
+    const split=await runBatch(channel,[ask,"No me llamen","Solo escríbanme por WhatsApp"]);
+    assert.deepEqual(split,{route:"guest",alerts:[1],missing:[]});
+    const conflict=await runBatch(channel,[ask,"Por WhatsApp","Por teléfono"]);
+    assert.equal(conflict.route,"pause");
+    assert.deepEqual(conflict.alerts,[]);
+    for(const texts of [["Soy Ana suspendan todo"],["Soy Ana denme tiempo"],["No me contacten","Por WhatsApp"]]){
+      assert.deepEqual((await runBatch(channel,[ask,...texts])).alerts,[]);
+    }
+  }
+});
