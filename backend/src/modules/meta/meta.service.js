@@ -1,4 +1,4 @@
-import {contactIntent} from "../ai/ai.contact-intent.js";
+import {contactIntent,contactPaused,preservesContact,followUpKind,conflictingContactDetails,ambiguousRestriction,joinChannelChange} from "../ai/ai.contact-intent.js";
 import {approvedLimits, explicitExcess, specialStay} from "../ai/ai.special-stay.js";
 import {getHotelGuestPolicyRulesService} from "../services/hotelPolicy.service.js";
 import { individualGrant } from "./individual-ai.js";
@@ -12,10 +12,10 @@ import crypto from "node:crypto";
 import { getGeneralAttention } from "./meta.attention.js";
 import { brochureConfig, explicitBrochureRequest, validBrochureInbound, brochureDocumentPayload, claimBrochure, isNewBrochureConversation, validSocialBrochureInbound, socialBrochurePayload } from "./whatsapp.brochure.js";
 import { env } from "../../config/env.js";
-import { enqueueHumanAssistanceEmail } from "./meta.human-assistance-email.js";
+import { enqueueHumanAssistanceEmail, assessFollowUps, classifyUpdates } from "./meta.human-assistance-email.js";
 import { pool } from "../../config/db.js";
 import {
-  generateAiReply, reviewContact,
+  generateAiReply, reviewContact, reviewFollowUps,
   updateGlobalReservationContextForHandoff,
 } from "../ai/ai.service.js";
 import { globalAssistantWelcome } from "../ai/ai.guest-rules.js";
@@ -662,7 +662,7 @@ export async function getConversationDashboard(db = pool) {
 
 export async function listConversations(db = pool, options = {}) {
   const allowedChannels = new Set(["instagram", "facebook", "whatsapp"]);
-  const allowedStatuses = new Set(["all", "ai", "manual", "resolved", "unanswered", "overdue", "failed"]);
+  const allowedStatuses = new Set(["all", "ai", "manual", "resolved", "unanswered", "overdue", "failed", "notice_review"]);
   const channel = allowedChannels.has(options.channel) ? options.channel : null;
   const status = allowedStatuses.has(options.status) ? options.status : "all";
   const search = String(options.search || "").trim().slice(0, 100);
@@ -676,6 +676,7 @@ export async function listConversations(db = pool, options = {}) {
             m.content AS last_message, m.author AS last_author,
             m.direction AS last_direction, m.message_type AS last_message_type,
             m.status AS last_status,
+            notice.notify_status AS assistance_status, notice.created_at AS assistance_at,
             COALESCE(m.meta_timestamp, m.created_at, c.last_message_at, c.updated_at) AS last_message_at
      FROM meta_conversations c
      LEFT JOIN ai_conversations a
@@ -687,6 +688,13 @@ export async function listConversations(db = pool, options = {}) {
        ORDER BY COALESCE(meta_timestamp, created_at) DESC, id DESC
        LIMIT 1
      ) m ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT q.notify_status,q.created_at
+       FROM public.human_assistance_emails q
+       JOIN public.meta_messages src ON src.id=q.id
+       WHERE src.channel=c.channel AND src.external_user_id=c.external_user_id
+       ORDER BY q.created_at DESC,q.id DESC LIMIT 1
+     ) notice ON TRUE
      WHERE ($1::text IS NULL OR c.channel = $1)
        AND ($2 = '' OR COALESCE(c.customer_name, '') ILIKE '%' || $2 || '%'
          OR c.external_user_id ILIKE '%' || $2 || '%'
@@ -696,6 +704,8 @@ export async function listConversations(db = pool, options = {}) {
          OR ($3 = 'ai' AND NOT c.handoff_active AND c.resolved_at IS NULL)
          OR ($3 = 'manual' AND c.handoff_active AND c.resolved_at IS NULL)
          OR ($3 = 'resolved' AND c.resolved_at IS NOT NULL)
+         OR ($3 = 'notice_review' AND c.resolved_at IS NULL
+             AND notice.notify_status IN ('review','failed','uncertain'))
          OR ($3 = 'failed' AND c.resolved_at IS NULL AND m.direction='outgoing' AND m.status='failed')
          OR ($3 = 'overdue' AND c.resolved_at IS NULL AND m.direction='incoming'
            AND m.status IN ('received','failed')
@@ -1647,13 +1657,20 @@ export async function supersededConsultationTurn(message,incomingId,db=pool) {
 }
 // A withdrawal may arrive while the independent review is running.
 // Limit the read to newer messages belonging to this chat.
+export async function pendingContact(message,incomingId,db=pool,review=reviewFollowUps,reason="guest_request") {
+  const read=async()=> (await db.query(
+    "SELECT id,content,message_type,author FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
+    "AND (direction='incoming' OR author='admin') ORDER BY id ASC",
+    [message.channel,message.externalUserId,incomingId])).rows;
+  const rows=await read();
+  const result=await assessFollowUps(message,rows,review,reason);
+  if(result.status!=="ready")return null;
+  if(result.reviewed && JSON.stringify(await read())!==JSON.stringify(rows))return null;
+  return {sourceId:rows.at(-1)?.id ?? incomingId,text:result.text};
+}
+
 export async function contactWithdrawn(message,incomingId,db=pool) {
-  const {rows}=await db.query(
-    "SELECT content FROM public.meta_messages WHERE channel=$1 AND external_user_id=$2 AND id>$3 "+
-    "AND direction='incoming' AND author='client' AND message_type='text' ORDER BY id DESC LIMIT 12",
-    [message.channel,message.externalUserId,incomingId]);
-  return rows.some(({content})=>contactIntent(content).kind==="decline" ||
-    isContinueWithAiConfirmation(content) || /^\s*(?:1|cancelar|no|mejor no)[.!]?\s*$/i.test(content));
+  return !(await pendingContact(message,incomingId,db));
 }
 
 export async function hasFollowingStayFragment(message,incomingId,db=pool) {
@@ -1682,6 +1699,7 @@ export async function processMetaMessage(message, overrides = {}) {
     loadHistory: overrides.loadHistory ?? getRecentConversationHistory,
     generateReply: overrides.generateReply ?? generateAiReply,
     reviewContact: overrides.reviewContact ?? reviewContact,
+    reviewFollowUps: overrides.reviewFollowUps ?? reviewFollowUps,
     isFirstMetaIncomingMessage: overrides.isFirstMetaIncomingMessage ??
       (mockedPersistence ? async () => false : isFirstMetaIncomingMessage),
     sendReply: overrides.sendReply ?? sendMetaReply,
@@ -1723,6 +1741,7 @@ export async function processMetaMessage(message, overrides = {}) {
     // Check again before every actual Meta send, including retries and parts.
     // An HTTP request already accepted by Meta cannot be recalled.
     let confirmingHumanRequest = false;
+    let grantId=null;
     if (!mockedPersistence) {
       const readGrant = () => individualGrant(dependencies.db,message.channel,message.externalUserId,incomingId);
       const initial = incomingId && await readGrant();
@@ -1730,6 +1749,7 @@ export async function processMetaMessage(message, overrides = {}) {
         await dependencies.complete(message);
         return { status: "handoff_active" };
       }
+      grantId=initial;
       dependencies.getHandoff = async () => (await readGrant()) !== initial;
     }
     const readGeneral = overrides.getGeneralAttention ??
@@ -1842,13 +1862,31 @@ export async function processMetaMessage(message, overrides = {}) {
         await dependencies.complete(message);
         return {status:"handoff_active"};
       }
-      if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn) &&
-          await (overrides.contactWithdrawn ?? contactWithdrawn)(message,incomingId,dependencies.db)){
-        await dependencies.complete(message);
-        return {status:"contact_withdrawn"};
+      let sourceId=incomingId;
+      if(consultationEnabled() && incomingId && (!mockedPersistence || overrides.contactWithdrawn || overrides.pendingContact)){
+        const pending=overrides.contactWithdrawn
+          ? (await overrides.contactWithdrawn(message,incomingId,dependencies.db) ? null : {sourceId:incomingId,text:message.text})
+          : await (overrides.pendingContact ?? pendingContact)(message,incomingId,dependencies.db,dependencies.reviewFollowUps,reason);
+        if(!pending || await dependencies.getHandoff(message.channel,message.externalUserId)){
+          await dependencies.complete(message);
+          return {status:"contact_withdrawn"};
+        }
+        sourceId=pending.sourceId;
+        if(reason==="guest_request" && pending.text!==message.text &&
+            explicitExcess(pending.text,approvedLimits(policies))){
+          reason="special_stay";
+          reply=specialStay(lang).reply;
+        }
       }
-      await dependencies.notifyHumanAssistance(message, incomingId, dependencies.db);
-      await dependencies.setHandoff(message.channel, message.externalUserId, true);
+      // In production the durable enqueue and the per-chat takeover commit
+      // together. Only an injected transport needs a separate handoff hook.
+      const queued=await dependencies.notifyHumanAssistance(message,incomingId,dependencies.db,sourceId,grantId,reason);
+      if(queued===false){
+        await dependencies.complete(message);
+        return {status:"contact_superseded"};
+      }
+      if(mockedPersistence || overrides.notifyHumanAssistance)
+        await dependencies.setHandoff(message.channel, message.externalUserId, true);
       confirmingHumanRequest = true;
       const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
       await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
@@ -1860,6 +1898,32 @@ export async function processMetaMessage(message, overrides = {}) {
     if (message.messageType === "text") {
       const choiceHistory = consultationEnabled() ? (recent ?? (overrides.loadHistory ? await overrides.loadHistory(message.channel,message.externalUserId,message.messageId) : [])) : [];
       let choice = reservationChoiceAction(message.text,choiceHistory || [],lang);
+      const lastClient=choiceHistory?.at(-1);
+      const combined=lastClient?.author==="client" && joinChannelChange(lastClient.content,message.text);
+      const clarifyMedium=ambiguousRestriction(message.text) || (combined && ambiguousRestriction(combined));
+      if(clarifyMedium)choice="clarify";
+      // Only the newer turn should ask for clarification, never the stale request.
+      if(choice==="human" && contactPaused(message.text))choice="clarify";
+      if(!choice && intent.kind==="none" && choiceHistory?.at(-1)?.author==="client"){
+        // A previous request can suggest clarification, never authorize a
+        // transfer from the newer turn. Do not cross a reply or withdrawal.
+        const turns=choiceHistory.slice(-8);
+        const start=turns.findLastIndex(turn=>turn.author==="client" && contactIntent(turn.content).authorized);
+        if(start>=0 && turns.slice(start+1).every(turn=>
+          turn.author==="client" && preservesContact(turn.content,turns[start].content))){
+          const kind=followUpKind(message.text,turns[start].content);
+          // If the approved turn succeeded, the manual gate already owns
+          // the chat. Otherwise recover an unresolved preference with the
+          // menu, never by inferring authorization from the previous turn.
+          if(["pause","time","channel"].includes(kind) ||
+             (kind==="detail" && conflictingContactDetails([...turns.slice(start).map(t=>t.content),message.text])))choice="clarify";
+          if(kind==="unknown"){
+            const labels=await classifyUpdates(dependencies.reviewFollowUps,message,"guest_request",[message.text]);
+            if(labels?.[0]==="withdraw")choice="ai";
+            else if(!labels || labels[0]!=="revision")choice="clarify";
+          }
+        }
+      }
       if(choice==="human" && intent.kind==="decline")choice="ai";
       if(choice==="human" && intent.kind==="information")choice="clarify";
       const selectedAdvisor = choice==="human" && /^\s*(?:(?:opci[oó]n|option|op[cç][aã]o)\s+)?2(?: por favor)?[.!]?\s*$/i.test(message.text);
@@ -1897,7 +1961,9 @@ export async function processMetaMessage(message, overrides = {}) {
           await dependencies.complete(message);
           return {status:"handoff_active"};
         }
-        const reply = choice === "ai" || onlyContact ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
+        const reply = clarifyMedium
+          ? "Entendido, no solicitaré una llamada. ¿Prefieres seguir aquí o que un asesor te escriba? Si deseas que te escriba, indica el medio en tu solicitud."
+          : choice === "ai" || onlyContact ? reservationContinueReply(lang) : reservationChoiceOffer(lang);
         const outgoing = await dependencies.createOutgoing(message,reply,"assistant",incomingId);
         await deliverPersistedOutgoing(message,outgoing,dependencies,"assistant");
         await dependencies.complete(message);
